@@ -1,6 +1,6 @@
-# MotionCraft
+Written by: (earlier sessions) · Date: 2026-11-25
+Updated by: HENRY II · Date: 2026-11-26 · What changed: now only points to AGENTS.md (handoff chain replaces HANDOFF.md)
 
-Read and follow `AGENTS.md` before doing anything. In short: read `HANDOFF.md` first; after every change update
-`HANDOFF.md` both in the repo (push to `main`) and locally at
-`C:\Users\Alejandro\AppData\Roaming\MotionCraft\HANDOFF.md`; when the owner gives a new task, send them the
-current `HANDOFF.md`.
+The shared rules for all my AIs, plus this project's notes, are in AGENTS.md.
+
+@AGENTS.md
