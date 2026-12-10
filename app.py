@@ -3,6 +3,7 @@
 Pick a book template and your page images, adjust the timing, press Render.
 Blender does the 3D work in the background; you never need to open it.
 """
+import copy
 import json
 import shutil
 import subprocess
@@ -14,7 +15,7 @@ from datetime import datetime
 from pathlib import Path
 
 from PySide6.QtCore import QSettings, QSize, QThread, QTimer, Qt, Signal
-from PySide6.QtGui import QColor, QIcon, QPainter, QPixmap
+from PySide6.QtGui import QColor, QIcon, QKeySequence, QPainter, QPixmap, QShortcut
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QDialog, QDoubleSpinBox, QFileDialog, QFormLayout,
     QGroupBox, QHBoxLayout, QInputDialog, QLabel, QListWidget, QListWidgetItem, QMainWindow, QMenu,
@@ -474,6 +475,7 @@ class Studio(QMainWindow):
         self.spreads.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.spreads.customContextMenuRequested.connect(lambda pos: self._page_menu().exec(
             self.spreads.viewport().mapToGlobal(pos)))
+        self._page_keys()
         pl.addWidget(self.spreads, 1)
         self.layers_btn = QPushButton('Pictures and text on these pages…')
         self.layers_btn.setObjectName('accent')
@@ -1161,14 +1163,18 @@ class Studio(QMainWindow):
             old_aspect = float(self._book().get('page_aspect', 1.4318))
             dlg = JournalDialog(self._book(), self, preview=preview)
             if dlg.exec() == QDialog.DialogCode.Accepted:
-                reshaped = dlg.shape_changed()
-                saved = templates.save(dlg.result_book(), None, dlg.new_images)
-                self._reload_books(saved['folder'])
-                if reshaped:
-                    self._refit_pages()
-                    self._rescale_pictures(old_aspect, float(self._book().get('page_aspect', old_aspect)))
-                self._pages_changed()
-                self._refresh_live()          # show the new images right away
+                QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)    # a few seconds of work: show it
+                try:
+                    reshaped = dlg.shape_changed()
+                    saved = templates.save(dlg.result_book(), None, dlg.new_images)
+                    self._reload_books(saved['folder'])
+                    if reshaped:
+                        self._refit_pages()
+                        self._rescale_pictures(old_aspect, float(self._book().get('page_aspect', old_aspect)))
+                    self._pages_changed()
+                    self._refresh_live()          # show the new images right away
+                finally:
+                    QApplication.restoreOverrideCursor()
                 self.status.setText(f'Saved book "{saved["name"]}". The live view shows the new design.')
             return
         dlg = BookDialog(self._book(), self)
@@ -1646,6 +1652,125 @@ class Studio(QMainWindow):
         self.pages.takeItem(r)
         self._pages_changed()
 
+    # ------------------------------------------------------------ copy, paste, undo for pages
+    def _page_keys(self):
+        """Ctrl+C / Ctrl+V / Delete work on the selected row of open pages (when the list has the
+        focus); Ctrl+Z / Ctrl+Y undo and redo page changes anywhere in the window. Text boxes keep
+        their own copy, paste and undo while you type in them."""
+        for seq, slot in ((QKeySequence.StandardKey.Copy, self._copy_spread),
+                          (QKeySequence.StandardKey.Paste, self._paste_spread),
+                          (QKeySequence.StandardKey.Delete, self._erase_spread),
+                          (QKeySequence('Backspace'), self._erase_spread)):
+            sc = QShortcut(seq, self.spreads)
+            sc.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+            sc.activated.connect(slot)
+        for seq, slot in ((QKeySequence.StandardKey.Undo, self._undo_pages),
+                          (QKeySequence.StandardKey.Redo, self._redo_pages),
+                          (QKeySequence('Ctrl+Shift+Z'), self._redo_pages)):
+            sc = QShortcut(seq, self)
+            sc.activated.connect(slot)
+
+    def _page_state(self, r):
+        item = self.pages.item(r)
+        return {'path': item.data(Qt.ItemDataRole.UserRole) or '', 'text': item.data(self.TEXT_ROLE) or '',
+                'fit': copy.deepcopy(item.data(self.FIT_ROLE)), 'layers': copy.deepcopy(item.data(self.LAYERS_ROLE) or [])}
+
+    def _put_page_state(self, r, st):
+        item = self.pages.item(r)
+        item.setData(Qt.ItemDataRole.UserRole, st['path'])
+        item.setData(self.TEXT_ROLE, st['text'])
+        if st.get('fit') is not None:
+            item.setData(self.FIT_ROLE, copy.deepcopy(st['fit']))
+        item.setData(self.LAYERS_ROLE, copy.deepcopy(st['layers']))
+        item.setIcon(QIcon(QPixmap(st['path']).scaled(64, 64, Qt.AspectRatioMode.KeepAspectRatio,
+                                                      Qt.TransformationMode.SmoothTransformation))
+                     if st['path'] else QIcon())
+
+    def _pages_snapshot(self):
+        return (self.page_count.value(), [self._page_state(r) for r in range(self.pages.count())])
+
+    def _record_pages(self):
+        """Called after every page change: the state before it becomes one undo step."""
+        if getattr(self, '_restoring_pages', False) or not hasattr(self, 'page_count'):
+            return
+        snap = self._pages_snapshot()
+        last = getattr(self, '_page_snap', None)
+        if last is not None and snap != last:
+            self._page_undo = getattr(self, '_page_undo', []) + [last]
+            del self._page_undo[:-60]
+            self._page_redo = []
+        self._page_snap = snap
+
+    def _restore_pages(self, snap):
+        count, states = snap
+        self._restoring_pages = True
+        try:
+            self.page_count.blockSignals(True)
+            self.page_count.setValue(count)
+            self.page_count.blockSignals(False)
+            self.pages.clear()
+            for st in states:
+                self._add_page_item(None)
+                self._put_page_state(self.pages.count() - 1, st)
+            self._pages_changed()
+        finally:
+            self._restoring_pages = False
+        self._page_snap = self._pages_snapshot()
+        self._refresh_live()
+
+    def _undo_pages(self):
+        if not getattr(self, '_page_undo', None):
+            self.status.setText('Nothing to undo on the pages.')
+            return
+        self._page_redo = getattr(self, '_page_redo', []) + [self._pages_snapshot()]
+        self._restore_pages(self._page_undo.pop())
+        self.status.setText('Undone. Ctrl+Y puts it back.')
+
+    def _redo_pages(self):
+        if not getattr(self, '_page_redo', None):
+            self.status.setText('Nothing to redo on the pages.')
+            return
+        self._page_undo = getattr(self, '_page_undo', []) + [self._pages_snapshot()]
+        self._restore_pages(self._page_redo.pop())
+        self.status.setText('Redone.')
+
+    def _selected_rows(self):
+        left, right = self._spread_rows(max(0, self.spreads.currentRow()))
+        return left, right
+
+    def _copy_spread(self):
+        left, right = self._selected_rows()
+        self._page_clip = {'left': self._page_state(left) if left is not None else None,
+                           'right': self._page_state(right) if right is not None else None}
+        self.status.setText('Copied these pages. Select another row and press Ctrl+V to paste them there.')
+
+    def _paste_spread(self):
+        clip = getattr(self, '_page_clip', None)
+        if not clip:
+            self.status.setText('Nothing copied yet: select a row of pages and press Ctrl+C first.')
+            return
+        left, right = self._selected_rows()
+        done = 0
+        for row, side, other in ((left, 'left', 'right'), (right, 'right', 'left')):
+            st = clip[side] or (clip[other] if (left is None or right is None) else None)
+            if row is not None and st is not None:
+                self._put_page_state(row, st)
+                done += 1
+        if done:
+            self._pages_changed()
+            self._refresh_live()
+            self.status.setText('Pasted. Ctrl+Z undoes it.')
+
+    def _erase_spread(self):
+        left, right = self._selected_rows()
+        empty = {'path': '', 'text': '', 'fit': None, 'layers': []}
+        for row in (left, right):
+            if row is not None:
+                self._put_page_state(row, empty)
+        self._pages_changed()
+        self._refresh_live()
+        self.status.setText('Emptied these pages (they stay in the book). Ctrl+Z undoes it.')
+
     def _video_turns(self):
         """How many pages turn in the video: every page, or fewer if asked."""
         turns = layout_pages(self.pages.count())[0]
@@ -1690,9 +1815,11 @@ class Studio(QMainWindow):
         need = required_size(self._book(), 'page') if self.books else None
         size = f' Full-page pictures are made {need[0]} × {need[1]} px.' if need else ''
         self.layout_hint.setText('Each row is the book open at two pages. Double-click a row to put pictures '
-                                 'or text on it; right-click to move or remove a page.' + size)
+                                 'or text on it; right-click to move or remove a page. Ctrl+C / Ctrl+V copy '
+                                 'and paste a row, Delete empties it, Ctrl+Z / Ctrl+Y undo and redo.' + size)
         self._rebuild_spreads()
         self._update_summary()
+        self._record_pages()
 
     def _set_pages(self, pages):
         self.pages.clear()
@@ -1709,6 +1836,7 @@ class Studio(QMainWindow):
             else:
                 missing += 1
         self._pages_changed()
+        self._page_undo, self._page_redo = [], []     # a newly opened project starts a fresh history
         return missing
 
     # ------------------------------------------------------------- settings

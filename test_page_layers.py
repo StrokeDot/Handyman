@@ -155,6 +155,30 @@ def test_cover_corner_is_read_from_the_art_and_transparent_pixels_are_filled(tmp
     assert C.filled(str(opaque), tmp_path / 'out') == str(opaque)
 
 
+def test_filling_a_full_size_cover_is_quick_and_reused(tmp_path):
+    """Saving a book design froze the window ~12 s: each of the 4 covers took ~3 s to fill, and an
+    unchanged cover was filled again because it had been rewritten (new date)."""
+    import time
+    import shutil
+    import cover_shape as C
+    w, h = 1164, 1501
+    a = np.full((h, w), 255, np.uint8)
+    a[:60, w - 60:] = 0
+    a[h - 60:, w - 60:] = 0
+    a[:, :3] = 0
+    rgba = np.dstack([np.full((h, w), 90), np.full((h, w), 50), np.full((h, w), 20), a]).astype(np.uint8)
+    p = tmp_path / 'cover.png'
+    Image.fromarray(rgba, 'RGBA').save(p)
+    t = time.perf_counter()
+    out = C.filled(str(p), tmp_path / 'out')
+    assert time.perf_counter() - t < 1.5
+    f = np.asarray(Image.open(out).convert('RGBA'))
+    assert (f[..., 3] == 255).all() and tuple(f[0, w - 1, :3]) == (90, 50, 20)
+    again = tmp_path / 'copy.png'
+    shutil.copyfile(p, again)                 # same picture, new file and date: the fill is reused
+    assert C.filled(str(again), tmp_path / 'out') == out
+
+
 def test_board_and_paper_thickness_follow_the_book_and_stay_in_safe_limits():
     import journal_geom as G
     d = G.book_dims({})

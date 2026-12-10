@@ -56,14 +56,40 @@ def corner_radius(path, side='right'):
         return DEFAULT_CORNER
 
 
+def _push_pull(rgb, have):
+    """Fill the pixels where `have` is False with the colour of the opaque pixels around them.
+    Coarse-to-fine ("push-pull"): halve the picture until every cell has some opaque colour, then
+    paint the holes back from the coarser levels. A few hundredths of a second for a 4K cover; the
+    old 96 full-picture passes took several seconds per cover and froze the window."""
+    w = have.astype(np.float32)
+    levels = [(rgb * w[..., None], w)]
+    while not (levels[-1][1] > 0).all() and min(levels[-1][1].shape) > 1:
+        c, m = levels[-1]
+        h2, w2 = (m.shape[0] + 1) // 2 * 2, (m.shape[1] + 1) // 2 * 2
+        c = np.pad(c, ((0, h2 - m.shape[0]), (0, w2 - m.shape[1]), (0, 0)))
+        m = np.pad(m, ((0, h2 - m.shape[0]), (0, w2 - m.shape[1])))
+        c = c.reshape(h2 // 2, 2, w2 // 2, 2, 3).sum(axis=(1, 3))
+        m = m.reshape(h2 // 2, 2, w2 // 2, 2).sum(axis=(1, 3))
+        levels.append((c, m))
+    c, m = levels[-1]
+    col = np.where(m[..., None] > 0, c / np.maximum(m, 1e-6)[..., None],
+                   (c.sum(axis=(0, 1)) / max(m.sum(), 1e-6))[None, None, :])
+    for c, m in reversed(levels[:-1]):
+        up = np.repeat(np.repeat(col, 2, axis=0), 2, axis=1)[:m.shape[0], :m.shape[1]]
+        col = np.where(m[..., None] > 0, c / np.maximum(m, 1e-6)[..., None], up)
+    out = rgb.copy()
+    out[~have] = col[~have]
+    return out
+
+
 def filled(path, out_dir):
-    """Path of a copy of the image whose transparent pixels take the colour of the nearest opaque
-    pixel (the original when nothing is transparent)."""
+    """Path of a copy of the image whose transparent pixels take the colour of the opaque pixels
+    next to them (the original when nothing is transparent). Reused while the picture's content is
+    the same, so saving a book that rewrites an unchanged cover does not do it again."""
     if not path or not Path(path).exists():
         return path
     try:
-        st = Path(path).stat()
-        tag = hashlib.sha1(f'{path}|{st.st_mtime_ns}|{st.st_size}'.encode()).hexdigest()[:16]
+        tag = hashlib.sha1(Path(path).read_bytes()).hexdigest()[:16]
         out = Path(out_dir) / f'filled_{tag}.png'
         if out.exists():
             return str(out)
@@ -73,27 +99,13 @@ def filled(path, out_dir):
             return str(path)
         with Image.open(path) as im:
             rgba = np.asarray(im.convert('RGBA')).astype(np.float32)
-        rgb, have = rgba[..., :3].copy(), rgba[..., 3] > 128
-        for _ in range(96):                      # grow the colours into the transparent pixels
-            if have.all():
-                break
-            acc = np.zeros_like(rgb)
-            cnt = np.zeros(have.shape, np.float32)
-            for dy in (-1, 0, 1):
-                for dx in (-1, 0, 1):
-                    if dx == 0 and dy == 0:
-                        continue
-                    sh = np.roll(np.roll(have, dy, 0), dx, 1)
-                    acc += np.roll(np.roll(rgb, dy, 0), dx, 1) * sh[..., None]
-                    cnt += sh
-            new = (~have) & (cnt > 0)
-            rgb[new] = acc[new] / cnt[new][:, None]
-            have = have | new
-        if not have.all():
-            rgb[~have] = rgb[have].mean(axis=0)
+        have = rgba[..., 3] > 128
+        rgb = _push_pull(rgba[..., :3], have) if have.any() else rgba[..., :3]
         Path(out_dir).mkdir(parents=True, exist_ok=True)
         img = np.dstack([rgb, np.full(have.shape, 255.0)]).clip(0, 255).astype(np.uint8)
-        Image.fromarray(img, 'RGBA').save(out)
+        tmp = Path(out).with_suffix('.tmp.png')
+        Image.fromarray(img, 'RGBA').save(tmp, compress_level=1)
+        tmp.replace(out)
         return str(out)
     except Exception:
         return str(path)
