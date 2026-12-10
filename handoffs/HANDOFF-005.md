@@ -4,7 +4,7 @@ Written by: HENRY II · Date: 2026-12-11
 Date: 2026-12-11 · Written by: HENRY II · Previous: HANDOFF-004 (on branch `prototype/hand-template`)
 
 ## Current state
-NOT PUSHED: branch `fix/book-design-freeze` (from `main`), commits `7b79562`, `6792fad`, `addb4f1`, `f791a75` + this handoff update.
+NOT PUSHED: branch `fix/book-design-freeze` (from `main`), commits `7b79562`, `6792fad`, `addb4f1`, `f791a75`, `c09827a`, `1c9c0f1` + this handoff update.
 - Branch `prototype/hand-template` (HENRY IV's hand work, HANDOFF-003/004, FEEDBACK-002/003) untouched and still NOT PUSHED.
 - New build installed in `%LOCALAPPDATA%\Programs\MotionCraft` (still says 0.31.0; version not bumped).
   Backup of the old install: `%LOCALAPPDATA%\Programs\MotionCraft-0.31.0-backup`.
@@ -34,6 +34,12 @@ NOT PUSHED: branch `fix/book-design-freeze` (from `main`), commits `7b79562`, `6
    build output `build\dist\MotionCraft` (~670 MB, gitignored), installer script `build\install-local.ps1`
    (run in a real terminal: the Claude app sees a private copy of AppData).
 
+4. Render "stuck" on "Starting Blender..." (commit `1c9c0f1`): Windows Security Controlled folder access is ON and
+   blocked `MotionCraft.exe` creating `%USERPROFILE%\Videos\MotionCraft` (Defender event 1123, 07:41). The
+   PermissionError killed `RenderWorker.run` silently (no Blender ever started). Now `run()` catches errors and
+   shows a plain message (`test_render_errors.py`). NOT changed: the PC security setting (owner decides: pick a
+   save folder outside Videos with "Change...", or allow MotionCraft in Windows Security per PC\RULES.md).
+
 ## Decisions and why
 - Faster code instead of a background thread: simplest fix that removes most of the wait (KISS); ~3 s of work remains, with a wait cursor.
 - Delete empties pages instead of removing them: removing shifts every later page; emptying is safer and undoable.
@@ -44,7 +50,7 @@ NOT PUSHED: branch `fix/book-design-freeze` (from `main`), commits `7b79562`, `6
 - Saving a design still does ~3 s of work on the UI thread (the wait cursor shows it).
 
 ## Next steps
-1. Install the `f791a75` build: the app was open, so `build\install-local.ps1` refused (owner must close it, then run the script).
+1. Install the `1c9c0f1` build: the app was open, so `build\install-local.ps1` refused (owner must close it, then run the script).
 2. Owner tests: change book design (incl. a shape change), zoom/camera then Ctrl+Z/Ctrl+Y, the page keys.
 3. On OK: push `fix/book-design-freeze`, merge to main; release only if asked (bump `APP_VERSION`).
 
