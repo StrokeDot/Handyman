@@ -4,7 +4,7 @@ Written by: HENRY II · Date: 2026-12-11
 Date: 2026-12-11 · Written by: HENRY II · Previous: HANDOFF-004 (on branch `prototype/hand-template`)
 
 ## Current state
-NOT PUSHED: branch `fix/book-design-freeze` (from `main`), commit `7b79562` + this handoff commit.
+NOT PUSHED: branch `fix/book-design-freeze` (from `main`), commits `7b79562`, `6792fad` (handoff).
 - Branch `prototype/hand-template` (HENRY IV's hand work, HANDOFF-003/004, FEEDBACK-002/003) untouched and still NOT PUSHED.
 - New build installed in `%LOCALAPPDATA%\Programs\MotionCraft` (still says 0.31.0; version not bumped).
   Backup of the old install: `%LOCALAPPDATA%\Programs\MotionCraft-0.31.0-backup`.
