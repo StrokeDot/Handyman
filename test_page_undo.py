@@ -15,6 +15,8 @@ def main():
     QApplication.instance() or QApplication(sys.argv)
     w = app.Studio()
     w._pages_changed()
+    w.zoom.setValue(100)
+    w.turn.setValue(0)
     w._commit_change()
     z0, t0 = w.zoom.value(), w.turn.value()
     for _ in range(5):                                 # a burst of wheel steps = one undo step

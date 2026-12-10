@@ -183,6 +183,21 @@ class RenderWorker(QThread):
                 p.kill()
 
     def run(self):
+        """Any error ends the render with a message; before, an error here (e.g. Windows refusing the
+        save folder) killed the thread silently and the window stayed on "Starting Blender..." forever."""
+        try:
+            self._run()
+        except PermissionError as exc:
+            self.cancel()
+            self.failed.emit(f'Windows did not let MotionCraft save in this folder:\n{exc.filename or self.job["out_dir"]}\n\n'
+                             'This is usually Windows Security\'s ransomware protection ("Controlled folder '
+                             'access"), which guards Videos, Documents and Pictures. Choose another folder '
+                             'with "Change..." next to "Save to", or allow MotionCraft in Windows Security.')
+        except Exception as exc:
+            self.cancel()
+            self.failed.emit(f'The render stopped: {exc}')
+
+    def _run(self):
         out = Path(self.job['out_dir'])
         out.mkdir(parents=True, exist_ok=True)
         # Journal books can be rendered by several Blenders side by side, each doing one part of
