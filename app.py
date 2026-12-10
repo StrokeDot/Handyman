@@ -345,6 +345,7 @@ class Studio(QMainWindow):
         self._update_blender_label()
         self._update_engine_ui()
         self._camera_changed()
+        self._setup_undo()
         self._show_view(0)
         self._check_recovery()
         if self.settings.value('auto_update', 'true') == 'true':
@@ -1655,7 +1656,7 @@ class Studio(QMainWindow):
     # ------------------------------------------------------------ copy, paste, undo for pages
     def _page_keys(self):
         """Ctrl+C / Ctrl+V / Delete work on the selected row of open pages (when the list has the
-        focus); Ctrl+Z / Ctrl+Y undo and redo page changes anywhere in the window. Text boxes keep
+        focus); Ctrl+Z / Ctrl+Y undo and redo any change (camera, zoom, settings, pages) anywhere in the window. Text boxes keep
         their own copy, paste and undo while you type in them."""
         for seq, slot in ((QKeySequence.StandardKey.Copy, self._copy_spread),
                           (QKeySequence.StandardKey.Paste, self._paste_spread),
@@ -1689,49 +1690,123 @@ class Studio(QMainWindow):
     def _pages_snapshot(self):
         return (self.page_count.value(), [self._page_state(r) for r in range(self.pages.count())])
 
-    def _record_pages(self):
-        """Called after every page change: the state before it becomes one undo step."""
-        if getattr(self, '_restoring_pages', False) or not hasattr(self, 'page_count'):
-            return
-        snap = self._pages_snapshot()
-        last = getattr(self, '_page_snap', None)
-        if last is not None and snap != last:
-            self._page_undo = getattr(self, '_page_undo', []) + [last]
-            del self._page_undo[:-60]
-            self._page_redo = []
-        self._page_snap = snap
+    # One undo history for the whole project: every slider, number, choice and tick box (camera,
+    # zoom, timing, book...) and the pages. A slider drag or a burst of wheel steps is one step.
+    def _setup_undo(self):
+        from PySide6.QtWidgets import QAbstractSpinBox
+        skip = {self.scrub, self.speed, self.loop, self.drag_pages, self.record, self.show_where,
+                self.page_count}
+        panel = getattr(self, 'timeline_panel', None)      # the timeline has its own undo
+        widgets = []
+        for w in self.findChildren(QWidget):
+            if w in skip or (panel is not None and (w is panel or panel.isAncestorOf(w))):
+                continue
+            if isinstance(w, (QSlider, QCheckBox, QComboBox)) or (
+                    isinstance(w, QAbstractSpinBox) and hasattr(w, 'value')):
+                widgets.append(w)
+        self._undo_widgets = widgets
+        self._undo_timer = QTimer(self)
+        self._undo_timer.setSingleShot(True)
+        self._undo_timer.timeout.connect(self._commit_change)
+        for w in widgets:
+            sig = (w.toggled if isinstance(w, QCheckBox) else
+                   w.currentIndexChanged if isinstance(w, QComboBox) else w.valueChanged)
+            sig.connect(self._note_change)
+        self._reset_undo()
 
-    def _restore_pages(self, snap):
-        count, states = snap
-        self._restoring_pages = True
+    @staticmethod
+    def _widget_value(w):
+        if isinstance(w, QCheckBox):
+            return w.isChecked()
+        if isinstance(w, QComboBox):
+            return w.currentText()
+        return w.value()
+
+    @staticmethod
+    def _set_widget_value(w, v):
+        if isinstance(w, QCheckBox):
+            w.setChecked(v)
+        elif isinstance(w, QComboBox):
+            i = w.findText(v)
+            if i >= 0:
+                w.setCurrentIndex(i)
+        else:
+            w.setValue(v)
+
+    def _snapshot(self):
+        return ([self._widget_value(w) for w in self._undo_widgets], self._pages_snapshot())
+
+    def _reset_undo(self):
+        """A fresh history (start, or a project was opened)."""
+        if not hasattr(self, '_undo_widgets'):
+            return
+        self._undo_timer.stop()
+        self._undo, self._redo = [], []
+        self._undo_last = self._snapshot()
+
+    def _note_change(self, *_):
+        if hasattr(self, '_undo_timer') and not getattr(self, '_restoring', False):
+            self._undo_timer.start(400)
+
+    def _record_pages(self):
+        self._note_change()
+
+    def _commit_change(self):
+        """The state before the change just made becomes one undo step."""
+        if not hasattr(self, '_undo_widgets') or getattr(self, '_restoring', False):
+            return
+        self._undo_timer.stop()
+        snap = self._snapshot()
+        if snap != self._undo_last:
+            self._undo.append(self._undo_last)
+            del self._undo[:-100]
+            self._redo = []
+            self._undo_last = snap
+
+    def _restore_state(self, snap):
+        values, pages = snap
+        self._restoring = True
         try:
-            self.page_count.blockSignals(True)
-            self.page_count.setValue(count)
-            self.page_count.blockSignals(False)
-            self.pages.clear()
-            for st in states:
-                self._add_page_item(None)
-                self._put_page_state(self.pages.count() - 1, st)
-            self._pages_changed()
+            for _ in range(2):                 # a second pass undoes a choice that moved other sliders
+                for w, v in zip(self._undo_widgets, values):
+                    if self._widget_value(w) != v:
+                        self._set_widget_value(w, v)
+            if self._pages_snapshot() != pages:
+                count, states = pages
+                self.page_count.blockSignals(True)
+                self.page_count.setValue(count)
+                self.page_count.blockSignals(False)
+                self.pages.clear()
+                for st in states:
+                    self._add_page_item(None)
+                    self._put_page_state(self.pages.count() - 1, st)
+                self._pages_changed()
+                self._refresh_live()
         finally:
-            self._restoring_pages = False
-        self._page_snap = self._pages_snapshot()
-        self._refresh_live()
+            self._restoring = False
+        self._undo_timer.stop()
+        self._undo_last = self._snapshot()
 
     def _undo_pages(self):
-        if not getattr(self, '_page_undo', None):
-            self.status.setText('Nothing to undo on the pages.')
+        if not hasattr(self, '_undo_widgets'):
             return
-        self._page_redo = getattr(self, '_page_redo', []) + [self._pages_snapshot()]
-        self._restore_pages(self._page_undo.pop())
-        self.status.setText('Undone. Ctrl+Y puts it back.')
+        self._commit_change()                  # a change still settling counts as done
+        if not self._undo:
+            self.status.setText('Nothing to undo.')
+            return
+        self._redo.append(self._undo_last)
+        self._restore_state(self._undo.pop())
+        self.status.setText(f'Undone ({len(self._undo)} more step(s) back). Ctrl+Y puts it back.')
 
     def _redo_pages(self):
-        if not getattr(self, '_page_redo', None):
-            self.status.setText('Nothing to redo on the pages.')
+        if not hasattr(self, '_undo_widgets'):
             return
-        self._page_undo = getattr(self, '_page_undo', []) + [self._pages_snapshot()]
-        self._restore_pages(self._page_redo.pop())
+        self._commit_change()
+        if not self._redo:
+            self.status.setText('Nothing to redo.')
+            return
+        self._undo.append(self._undo_last)
+        self._restore_state(self._redo.pop())
         self.status.setText('Redone.')
 
     def _selected_rows(self):
@@ -1816,7 +1891,7 @@ class Studio(QMainWindow):
         size = f' Full-page pictures are made {need[0]} × {need[1]} px.' if need else ''
         self.layout_hint.setText('Each row is the book open at two pages. Double-click a row to put pictures '
                                  'or text on it; right-click to move or remove a page. Ctrl+C / Ctrl+V copy '
-                                 'and paste a row, Delete empties it, Ctrl+Z / Ctrl+Y undo and redo.' + size)
+                                 'and paste a row, Delete empties it, Ctrl+Z / Ctrl+Y undo and redo any change.' + size)
         self._rebuild_spreads()
         self._update_summary()
         self._record_pages()
@@ -1836,7 +1911,7 @@ class Studio(QMainWindow):
             else:
                 missing += 1
         self._pages_changed()
-        self._page_undo, self._page_redo = [], []     # a newly opened project starts a fresh history
+        self._reset_undo()            # a newly opened project starts a fresh history
         return missing
 
     # ------------------------------------------------------------- settings
