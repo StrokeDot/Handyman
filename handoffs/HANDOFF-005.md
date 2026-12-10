@@ -37,8 +37,8 @@ NOT PUSHED: branch `fix/book-design-freeze` (from `main`), commits `7b79562`, `6
 4. Render "stuck" on "Starting Blender..." (commit `1c9c0f1`): Windows Security Controlled folder access is ON and
    blocked `MotionCraft.exe` creating `%USERPROFILE%\Videos\MotionCraft` (Defender event 1123, 07:41). The
    PermissionError killed `RenderWorker.run` silently (no Blender ever started). Now `run()` catches errors and
-   shows a plain message (`test_render_errors.py`). NOT changed: the PC security setting (owner decides: pick a
-   save folder outside Videos with "Change...", or allow MotionCraft in Windows Security per PC\RULES.md).
+   shows a plain message (`test_render_errors.py`). Owner decided: they allow MotionCraft in Windows Security
+   themselves and keep saving to Videos\MotionCraft. No AI changed the PC setting.
 
 ## Decisions and why
 - Faster code instead of a background thread: simplest fix that removes most of the wait (KISS); ~3 s of work remains, with a wait cursor.
@@ -50,7 +50,7 @@ NOT PUSHED: branch `fix/book-design-freeze` (from `main`), commits `7b79562`, `6
 - Saving a design still does ~3 s of work on the UI thread (the wait cursor shows it).
 
 ## Next steps
-1. Install the `1c9c0f1` build: the app was open, so `build\install-local.ps1` refused (owner must close it, then run the script).
+1. DONE: `1c9c0f1` build installed. Backups: `MotionCraft-0.31.0-backup` (original 0.31.0) and `MotionCraft-0.31.0-backup-20261211-0752` (first fix build).
 2. Owner tests: change book design (incl. a shape change), zoom/camera then Ctrl+Z/Ctrl+Y, the page keys.
 3. On OK: push `fix/book-design-freeze`, merge to main; release only if asked (bump `APP_VERSION`).
 
