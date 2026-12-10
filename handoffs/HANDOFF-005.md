@@ -4,7 +4,7 @@ Written by: HENRY II · Date: 2026-12-11
 Date: 2026-12-11 · Written by: HENRY II · Previous: HANDOFF-004 (on branch `prototype/hand-template`)
 
 ## Current state
-NOT PUSHED: branch `fix/book-design-freeze` (from `main`), commits `7b79562`, `6792fad` (handoff).
+NOT PUSHED: branch `fix/book-design-freeze` (from `main`), commits `7b79562`, `6792fad`, `addb4f1`, `f791a75` + this handoff update.
 - Branch `prototype/hand-template` (HENRY IV's hand work, HANDOFF-003/004, FEEDBACK-002/003) untouched and still NOT PUSHED.
 - New build installed in `%LOCALAPPDATA%\Programs\MotionCraft` (still says 0.31.0; version not bumped).
   Backup of the old install: `%LOCALAPPDATA%\Programs\MotionCraft-0.31.0-backup`.
@@ -24,6 +24,12 @@ NOT PUSHED: branch `fix/book-design-freeze` (from `main`), commits `7b79562`, `6
    row onto another row, Delete/Backspace empties it (pages stay), Ctrl+Z / Ctrl+Y (Ctrl+Shift+Z) undo/redo every page
    change (snapshot after each `_pages_changed`, 60 steps, reset when a project is opened). Test: `test_page_undo.py`.
    The Pictures window already had these keys.
+   Then (owner: "if I apply zoom ... Control-z to go back, that's the whole point"), commit `f791a75`:
+   Ctrl+Z / Ctrl+Y now undo EVERY change: all sliders, number boxes, choices, tick boxes (camera, zoom, timing,
+   book...) plus pages, in one history (`_setup_undo`, `_commit_change`, `_restore_state`). A drag or wheel burst
+   settles into one step after 0.4 s; 100 steps; opening a project resets it. Excluded: playback controls
+   (scrub, speed, Repeat, Drag pages, Record turns, Page numbers), page count (part of the pages snapshot), the
+   timeline panel (own undo). Live-view drag/wheel/reset change the sliders, so they are covered.
 3. Local build setup (first time on this PC): `.venv` (Python 3.12, pinned requirements + pyinstaller 6.16.0, ~720 MB, gitignored),
    build output `build\dist\MotionCraft` (~670 MB, gitignored), installer script `build\install-local.ps1`
    (run in a real terminal: the Claude app sees a private copy of AppData).
@@ -31,15 +37,16 @@ NOT PUSHED: branch `fix/book-design-freeze` (from `main`), commits `7b79562`, `6
 ## Decisions and why
 - Faster code instead of a background thread: simplest fix that removes most of the wait (KISS); ~3 s of work remains, with a wait cursor.
 - Delete empties pages instead of removing them: removing shifts every later page; emptying is safer and undoable.
-- Undo covers pages only, not camera/sliders/book design.
+- Undo is snapshot-based over the widgets, not per-feature code: covers every setting with little code. Text boxes and the book design dialog are not in it.
 
 ## Open problems
 - `test_app_smoke.py` fails on `main` already (`job['opening_style'] == 'standard'`), not caused by this work.
 - Saving a design still does ~3 s of work on the UI thread (the wait cursor shows it).
 
 ## Next steps
-1. Owner tests: change book design (incl. a shape change) and the new page keys.
-2. On OK: push `fix/book-design-freeze`, merge to main; release only if asked (bump `APP_VERSION`).
+1. Install the `f791a75` build: the app was open, so `build\install-local.ps1` refused (owner must close it, then run the script).
+2. Owner tests: change book design (incl. a shape change), zoom/camera then Ctrl+Z/Ctrl+Y, the page keys.
+3. On OK: push `fix/book-design-freeze`, merge to main; release only if asked (bump `APP_VERSION`).
 
 ## Security
 No new inputs, network or permissions. Undo/clipboard live in memory only.
