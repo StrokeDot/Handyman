@@ -808,7 +808,7 @@ class Studio(QMainWindow):
         self.timeline_panel.closeRequested.connect(self._add_close)
         self.timeline_panel.openRequested.connect(self._add_open)
         self.timeline_panel.turnRequested.connect(self._add_turn)
-        self.timeline_panel.flipRequested.connect(self._fast_flip)
+        self.timeline_panel.gotoRequested.connect(self._add_goto)
         av.addWidget(self.timeline_panel, 1)
         move_w, hand_w, time_w = QWidget(), QWidget(), QWidget()
         fm, fh, ft = QFormLayout(move_w), QFormLayout(hand_w), QFormLayout(time_w)
@@ -1100,45 +1100,6 @@ class Studio(QMainWindow):
             combo.insertItem(combo.count() - 1, Path(value).name, value)
             i = combo.findData(value)
         combo.setCurrentIndex(i)
-
-    def _fast_flip(self):
-        """Add a burst of quick, overlapping page turns at the end of the animation."""
-        from PySide6.QtWidgets import QInputDialog
-        v = self._values()
-        turned = layout_pages(self.pages.count())[0] if self.pages.count() else 0
-        left = max(1, self.page_count.value() - turned)
-        n, ok = QInputDialog.getInt(self, 'Fast flip', f'How many pages to flip? (up to {left} left in the book)',
-                                    min(8, left), 2, max(2, left))
-        if not ok:
-            return
-        secs, ok = QInputDialog.getDouble(self, 'Fast flip', f'Flip {n} pages in how many seconds?',
-                                          max(0.8, round(n * 0.18, 1)), 0.3, 30.0, 1)
-        if not ok:
-            return
-        fps = v['fps']
-        # each page needs a page on both sides: add blank pages so the list covers the new turns
-        need = (turned + n) * 2
-        while self.pages.count() < need:
-            self._add_page_item(None)
-        self._timeline_hand_edited = True
-        self._pages_changed()                       # adds n turn clips at the end
-        clips = [clip_from_dict(d) for d in (self.edited_clips or [])]
-        turns = [c for c in clips if c.kind == 'turn']
-        burst = turns[-n:]
-        total = max(2, round(secs * fps))
-        each = max(4, round(total * 0.42))          # one page's own turn
-        gap = max(1, round((total - each) / max(1, n - 1)))
-        gap = max(gap, round(each * 0.2))           # pages stay a sheet apart in the air
-        start = (burst[0].start if burst else 0)
-        prev_end = max((c.start + c.duration for c in clips if not any(c is b for b in burst)), default=0)
-        start = max(prev_end + round(v['pause'] * fps), 0)
-        for k, c in enumerate(burst):
-            c.start, c.duration = start + k * gap, each
-        self.edited_clips = [clip_to_dict(c) for c in clips]
-        self.timeline_panel.set_clips(clips)
-        self._update_summary()
-        self.status.setText(f'Added a fast flip: {n} pages in about {(gap * (n - 1) + each) / fps:.1f} s. '
-                            'Press Play to watch it.')
 
     def _clear_pages(self):
         if self.pages.count() and QMessageBox.question(
@@ -2486,6 +2447,7 @@ class Studio(QMainWindow):
             return
         self._sync_timeline()
         v = self._values()
+        self.timeline_panel.page_max = self.pages.count()
         if self.timeline_panel.fps != v['fps']:          # the list shows seconds
             self.timeline_panel.fps = v['fps']
             self.timeline_panel.refresh()
@@ -2512,7 +2474,7 @@ class Studio(QMainWindow):
             self._init_timeline()
             return
         clips = [clip_from_dict(d) for d in (self.edited_clips or [])]
-        if any(c.kind in ('close', 'turn_back') or c.params.get('page') is not None for c in clips):
+        if any(c.kind in ('close', 'turn_back', 'goto') or c.params.get('page') is not None for c in clips):
             return       # a sequence built by hand (closing, turning back, reopening): keep it as it is
         turn_clips = [c for c in clips if c.kind == 'turn']
         if len(turn_clips) == turns:
@@ -2772,6 +2734,19 @@ class Studio(QMainWindow):
             return [Clip('open', at, round(1.2 * fps), **extra)]
         self._insert_clips(make)
         self.status.setText('Added opening the book. Press Play to watch it.')
+
+    def _add_goto(self):
+        """+ Go to page: the pages flip quickly to a page, forwards or backwards."""
+        fps = self._values()['fps']
+        last = max(1, self.pages.count())
+        page, ok = QInputDialog.getInt(self, 'Go to page', 'Flip quickly to page:', 1, 1, last)
+        if not ok:
+            return
+
+        def make(before, tl, at):
+            return [Clip('goto', at, round(1.5 * fps), page=int(page))]
+        self._insert_clips(make)
+        self.status.setText(f'Added going to page {page}. Click the step to change the page or the time.')
 
     def _timeline_changed(self):
         clips, added = open_before_turns(self.timeline_panel.editor.clips(), self._values()['fps'])

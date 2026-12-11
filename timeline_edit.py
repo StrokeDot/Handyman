@@ -138,6 +138,18 @@ class TimelineEditor:
             self._keep_time_order(index)
         return True
 
+    def set_param(self, index, key, value):
+        """Set one option of a step (e.g. the page of an Open or Go to page); None removes it."""
+        if not (0 <= index < len(self._clips)):
+            return False
+        self._push()
+        c = copy.copy(self._clips[index])
+        c.params = {k: v for k, v in c.params.items() if k != key}
+        if value is not None:
+            c.params[key] = value
+        self._clips[index] = c
+        return True
+
     def set_smoothness(self, index, value):
         if not (0 <= index < len(self._clips)):
             return False

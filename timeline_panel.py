@@ -13,13 +13,15 @@ from PySide6.QtWidgets import (
 from timeline_edit import TimelineEditor
 
 NAMES = {'open': 'Open the book', 'close': 'Close the book', 'turn': 'Turn a page',
-         'turn_back': 'Turn a page back'}
+         'turn_back': 'Turn a page back', 'goto': 'Go to page'}
 
 
 def clip_name(c):
     name = NAMES.get(c.kind, c.kind)
     if c.kind == 'open' and c.params.get('page') is not None:
         name += f" at page {c.params['page']}"
+    if c.kind == 'goto':
+        name += f" {c.params.get('page', 1)}"
     if c.kind == 'close':
         if c.params.get('cover_follows'):
             name += ' (pages back, cover right after)'
@@ -41,13 +43,14 @@ class TimelinePanel(QWidget):
     closeRequested = Signal(str)           # 'riffle', 'follow' (cover right after the pages) or 'as_is'
     openRequested = Signal(object)         # None: where it was closed; 'ask': at a page
     turnRequested = Signal()
-    flipRequested = Signal()
+    gotoRequested = Signal()               # quickly to a page, forwards or backwards
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self.editor = TimelineEditor()
         self.base_frames = 30
         self.fps = 30
+        self.page_max = 2                  # pages in the book (the app keeps it up to date)
         self._updating = False
 
         lay = QVBoxLayout(self)
@@ -65,9 +68,9 @@ class TimelinePanel(QWidget):
         back = QPushButton('+ Turn back')
         back.setToolTip('Turn the last turned page back again, after the selected step')
         back.clicked.connect(self._back)
-        flip = QPushButton('+ Fast flip…')
-        flip.setToolTip('Flip through many pages quickly, like riffling them with your thumb')
-        flip.clicked.connect(self.flipRequested.emit)
+        flip = QPushButton('+ Go to page…')
+        flip.setToolTip('Flip quickly to a page, forwards or backwards, like riffling with your thumb')
+        flip.clicked.connect(self.gotoRequested.emit)
         close = QPushButton('+ Close the book ▾')
         close.setToolTip('Close the book after the selected step (or at the end)')
         m = QMenu(close)
@@ -79,7 +82,7 @@ class TimelinePanel(QWidget):
         opn = QPushButton('+ Open the book ▾')
         opn.setToolTip('Open the book again after the selected step (or at the end)')
         m = QMenu(opn)
-        m.addAction('Open where it was closed', lambda: self.openRequested.emit(None))
+        m.addAction('Open where you were before closing', lambda: self.openRequested.emit(None))
         m.addAction('Open at page…', lambda: self.openRequested.emit('ask'))
         opn.setMenu(m)
         for b in (turn, back, flip, close, opn):
@@ -138,7 +141,13 @@ class TimelinePanel(QWidget):
         f.addRow('Takes', self.length)
         f.addRow('Speed', self.speed)
         f.addRow('Smoothness', self.smooth)
+        self.page = QSpinBox()
+        self.page.setRange(0, 9999)
+        self.page.setToolTip('The page the book shows after this step')
+        self.page_label = QLabel('Page')
+        f.addRow(self.page_label, self.page)
         lay.addWidget(self.step_box)
+        self.page.valueChanged.connect(self._set_page)
         self.start.valueChanged.connect(self._set_start)
         self.length.valueChanged.connect(self._set_length)
         self.speed.valueChanged.connect(self._set_speed)
@@ -182,7 +191,32 @@ class TimelinePanel(QWidget):
             self.length.setValue(clip.duration / fps)
             self.smooth.setValue(round(clip.smoothness * 100))
             self.speed.setValue(max(0.25, min(4.0, self.base_frames / max(1, clip.duration))))
+            self._show_page(clip)
             self._updating = False
+        else:
+            self._show_page(None)
+
+    def _show_page(self, clip):
+        """Open steps: which page it opens at (0 = where you were before closing).
+        Go to page steps: the page."""
+        kind = clip.kind if clip is not None else None
+        on = kind in ('open', 'goto')
+        self.page.setVisible(on)
+        self.page_label.setVisible(on)
+        if not on:
+            return
+        if kind == 'open':
+            self.page_label.setText('Opens at page')
+            self.page.setMinimum(0)
+            self.page.setSpecialValueText('where you were before closing')
+            self.page.setMaximum(max(1, self.page_max))
+            self.page.setValue(int(clip.params.get('page') or 0))
+        else:
+            self.page_label.setText('Go to page')
+            self.page.setSpecialValueText('')
+            self.page.setMinimum(1)
+            self.page.setMaximum(max(1, self.page_max))
+            self.page.setValue(int(clip.params.get('page', 1)))
 
     def _edited(self):
         self.refresh()
@@ -230,6 +264,18 @@ class TimelinePanel(QWidget):
         if not self._updating and self.editor.selected is not None:
             self.editor.set_speed(self.editor.selected, v, self.base_frames)
             self._edited()
+
+    def _set_page(self, v):
+        if self._updating or self.editor.selected is None:
+            return
+        clip = self.editor.clips()[self.editor.selected]
+        if clip.kind == 'open':
+            self.editor.set_param(self.editor.selected, 'page', v if v > 0 else None)
+        elif clip.kind == 'goto':
+            self.editor.set_param(self.editor.selected, 'page', max(1, v))
+        else:
+            return
+        self._edited()
 
     def _set_smooth(self, v):
         if not self._updating and self.editor.selected is not None:

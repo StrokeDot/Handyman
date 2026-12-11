@@ -1,5 +1,5 @@
 """Marks on the play slider: where each action starts (SPEC-001 item 1)."""
-from clips import Clip, ClipTimeline, timeline_marks
+from clips import Clip, ClipTimeline, riffle_frames, timeline_marks
 from page_curl import Timeline
 
 
@@ -144,3 +144,47 @@ def test_pictures_are_kept_in_motioncrafts_own_folder(tmp_path, monkeypatch):
     assert open(kept, 'rb').read() == b'not really a png'
     assert picture_store.keep_layers([{'image': kept, 'x': 0.5}])[0]['image'] == kept
     assert picture_store.keep(str(tmp_path / 'gone.png')) == str(tmp_path / 'gone.png')
+
+
+def _turned(tl, frame):
+    return round(sum(tl.progress(frame, k) for k in range(tl.turns)))
+
+
+def test_reopening_after_pages_back_goes_to_where_you_were():
+    """Owner 2026-12-11: after closing with the pages back, the book reopens at the page reached."""
+    fps = 30
+    turns = [Clip('turn', 40 + 60 * k, 50) for k in range(7)]
+    at = turns[-1].end + 10
+    close = Clip('close', at, riffle_frames(8, fps), riffle=True, cover_follows=True)
+    reopen = Clip('open', close.end + 20, 36)
+    after = Clip('turn', reopen.end + 10, 50)
+    tl = ClipTimeline.from_clips([Clip('open', 0, 30)] + turns + [close, reopen, after], fps)
+    assert _turned(tl, close.end) == 0                    # the pages went back before the cover shut
+    assert _turned(tl, reopen.end) == 7                   # ... and it reopens at page 14
+    assert _turned(tl, after.end) == 8                    # the next turn shows pages 16-17
+
+
+def test_go_to_page_flips_quickly_back_and_forward():
+    fps = 30
+    turns = [Clip('turn', 40 + 60 * k, 50) for k in range(7)]
+    back = Clip('goto', turns[-1].end + 10, 45, page=2)
+    fwd = Clip('goto', back.end + 20, 45, page=10)
+    nxt = Clip('turn', fwd.end + 10, 50)
+    tl = ClipTimeline.from_clips([Clip('open', 0, 30)] + turns + [back, fwd, nxt], fps)
+    assert _turned(tl, back.start - 1) == 7
+    assert _turned(tl, back.end) == 1                     # page 2 shows (pages 2-3)
+    assert _turned(tl, fwd.end) == 5                      # page 10 shows (pages 10-11)
+    assert _turned(tl, nxt.end) == 6
+    marks = [lab for _, lab in timeline_marks(tl)]
+    assert '→2' in marks and '→10' in marks and marks[-1] == '6'
+
+
+def test_a_steps_page_can_be_changed():
+    from timeline_edit import TimelineEditor
+    ed = TimelineEditor([Clip('open', 0, 30), Clip('goto', 40, 45, page=4)])
+    ed.set_param(0, 'page', 14)
+    ed.set_param(1, 'page', 2)
+    assert ed.clips()[0].params == {'page': 14} and ed.clips()[1].params == {'page': 2}
+    ed.set_param(0, 'page', None)
+    assert ed.clips()[0].params == {}
+    assert ed.undo() and ed.clips()[0].params == {'page': 14}

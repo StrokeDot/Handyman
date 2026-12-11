@@ -51,7 +51,7 @@ class Clip:
     """One action on the timeline with its own duration and easing."""
 
     def __init__(self, kind, start, duration, smoothness=1.0, **params):
-        self.kind = kind                     # 'open' | 'turn' | 'turn_back' | 'close'
+        self.kind = kind                     # 'open' | 'turn' | 'turn_back' | 'close' | 'goto'
         self.start = int(start)              # first frame
         self.duration = int(max(1, duration))
         self.smoothness = clamp(float(smoothness))
@@ -203,9 +203,18 @@ class ClipTimeline:
         events = {}
         obj._cover_events = []
         stack, nxt = [], 0
+        before_close = 0           # pages turned when the book last began to close
 
         def instant(k, way, at):
             events.setdefault(k, []).append((Clip('turn', at - 1, 1, smoothness=0.0), way))
+
+        def to_count(want, at):
+            # out of sight under the cover: the turned pages become `want` at once
+            while len(stack) > want:
+                instant(stack.pop(), -1, at)
+            while len(stack) < want:
+                instant(len(stack), 1, at)
+                stack.append(len(stack))
 
         for c in sorted(obj.clips, key=lambda c: (c.start, c.kind != 'open')):
             if c.kind == 'turn':
@@ -218,16 +227,28 @@ class ClipTimeline:
                 nxt = k                                  # (the next turn turns this sheet again)
             elif c.kind == 'open':
                 page = c.params.get('page')
-                if page is not None:
-                    want = max(0, int(page) // 2)        # turned sheets that show this page
-                    while len(stack) > want:
-                        instant(stack.pop(), -1, c.start)
-                    while len(stack) < want:
-                        instant(len(stack), 1, c.start)
-                        stack.append(len(stack))
-                    nxt = len(stack)
+                # at a page, or where the reader was before closing (even if the pages went back)
+                to_count(max(0, int(page) // 2) if page is not None else before_close, c.start)
+                nxt = len(stack)
                 obj._cover_events.append((c, 1))
+            elif c.kind == 'goto':
+                # quickly to a page, forwards or backwards, the pages a little apart in the air
+                want = max(0, int(c.params.get('page', 1)) // 2)
+                moving = (list(reversed(stack[want:])) if want < len(stack)
+                          else list(range(len(stack), want)))
+                way = -1 if want < len(stack) else 1
+                n = len(moving)
+                if n:
+                    each = c.duration if n == 1 else max(4, min(c.duration, round(c.duration * 0.42)))
+                    gap = 0 if n == 1 else max(1, (c.duration - each) // (n - 1))
+                    for k, sheet in enumerate(moving):
+                        sub = Clip('turn', c.start + k * gap, each, smoothness=0.6)
+                        events.setdefault(sheet, []).append((sub, way))
+                    del stack[want:]
+                    stack.extend(range(len(stack), want))
+                nxt = len(stack)
             elif c.kind == 'close':
+                before_close = len(stack)
                 if c.params.get('riffle') and stack:
                     # one block: the turned pages flip back quickly, then the cover shuts; with
                     # cover_follows the cover goes like one more page, at the pages' own speed
@@ -276,7 +297,7 @@ def open_before_turns(clips, fps):
             closed = True
         elif c.kind == 'open':
             closed = False
-        elif closed and c.kind in ('turn', 'turn_back'):
+        elif closed and c.kind in ('turn', 'turn_back', 'goto'):
             at = c.start
             for later in out[i:]:
                 later.start += length + pause
@@ -316,6 +337,9 @@ def timeline_marks(tl):
             elif c.kind == 'turn_back':
                 n = max(0, n - 1)
                 marks.append((int(c.start), '<'))
+            elif c.kind == 'goto':
+                n = max(0, int(c.params.get('page', 1)) // 2)
+                marks.append((int(c.start), f"→{c.params.get('page', 1)}"))
             elif c.kind in ('open', 'close'):
                 if c.kind == 'open' and c.params.get('page') is not None:
                     n = max(0, int(c.params['page']) // 2)
