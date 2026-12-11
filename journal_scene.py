@@ -752,6 +752,7 @@ def main():
     if cinematic:
         parent_book_motion(root, base_loc)
     last_theta = None
+    joint = bpy.data.objects.get('Joint')   # fills the open book's groove: only there once the cover lies open
     last_core = None
     started = time.time()
     log(f'TOTAL {len(frames)}')
@@ -771,6 +772,8 @@ def main():
         ts = [float(prog[k]) if k < len(prog) else 0.0 for k in range(len(obs))]
         turned = round(G.set_turned(ts), 6)   # the spine's crest sits between turned and unturned pages
         if theta != last_theta:
+            if joint is not None:     # it never moves: while the cover rises it lay out beside the book
+                joint.hide_render = G._spine_roll(theta) < 0.999
             set_coords(sp.data, spine_coords(theta))
             last_theta = theta
         if (theta, turned) != last_core:
