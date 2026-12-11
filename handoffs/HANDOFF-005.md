@@ -4,7 +4,7 @@ Written by: HENRY II · Date: 2026-12-11
 Date: 2026-12-11 · Written by: HENRY II · Previous: HANDOFF-004 (on branch `prototype/hand-template`)
 
 ## Current state
-NOT PUSHED: branch `fix/book-design-freeze` (from `main`), commits `7b79562`, `6792fad`, `addb4f1`, `f791a75`, `c09827a`, `1c9c0f1`, `424f862`, `1ed570e`, `b352990`, `77fe481` + handoff updates.
+NOT PUSHED: branch `fix/book-design-freeze` (from `main`), commits `7b79562`, `6792fad`, `addb4f1`, `f791a75`, `c09827a`, `1c9c0f1`, `424f862`, `1ed570e`, `b352990`, `77fe481`, `4c1616d` + handoff updates.
 - Branch `prototype/hand-template` (HENRY IV's hand work, HANDOFF-003/004, FEEDBACK-002/003) untouched and still NOT PUSHED.
 - New build installed in `%LOCALAPPDATA%\Programs\MotionCraft` (still says 0.31.0; version not bumped).
   Backup of the old install: `%LOCALAPPDATA%\Programs\MotionCraft-0.31.0-backup`.
@@ -51,6 +51,7 @@ NOT PUSHED: branch `fix/book-design-freeze` (from `main`), commits `7b79562`, `6
 - Gutter, real cause (`b352990`, journal_scene.py `spine_coords`/`core_coords`): when open, the 8 mm spine leather was offset *upward* from the hump, so its inner face (and the filler) rose ~5 mm above the pages' bound edges and covered ~4 px of each page = the dark band. Now the thickness goes under the hump as the spine rolls open (`G._spine_roll`). Proven with stills: band 10 px -> 2 px, same as live view. Earlier darker core colour (1ed570e) kept.
 - Busy note (`77fe481`, app.py `_busy_show/_busy_tick/_busy_hide`): after "Change book design..." Save, a note in the middle of the window ("Changing the book size..." / "Saving the book design...") with seconds counting, repainted between steps. Owner asked for it.
 - Installed; backup `MotionCraft-0.31.0-backup-20261211-1038`.
+- BUG I made in `77fe481`: note stored as `self._busy`, but Studio already has a method `_busy()` (render buttons) -> AttributeError on Save, wait cursor stuck, save after the dialog cut short. Fixed in `4c1616d` (renamed `_busy_note`, all work inside try/finally); test_busy_note.py fails on the old code. Built; install waits for the owner to close the app.
 
 ## Decisions and why
 - Faster code instead of a background thread: simplest fix that removes most of the wait (KISS); ~3 s of work remains, with a wait cursor.
