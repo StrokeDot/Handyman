@@ -427,3 +427,20 @@ def test_captured_turn_motion_ships():
         a, b = d[k + '_marks']
         assert a < b
     assert 0.9 < float(d['rest'][0]) < 1.1          # resting on the right edge
+
+
+def test_the_two_open_pages_touch_at_the_gutter_with_no_gap_to_see_through():
+    """Owner (2026-12-11): a dark slot showed between the two middle pages. The two pages you see
+    are sewn next to each other at the crest, one sheet thickness apart (they touch), however
+    thick the paper; the pages under them keep their places."""
+    for sheets, book in ((10, None), (10, {'page_size_cm': [9.0, 10.5], 'paper_mm': 0.4, 'board_mm': 2.0}),
+                         (25, None)):
+        G.configure(sheets, 1.4318, **G.book_dims(book) if book else {})
+        G.set_opening(G.THETA_OPEN)
+        n = G.N_SHEETS
+        for turned in range(1, n):
+            seams = np.array([G.open_seam(k, turned) for k in range(n)])
+            gap = np.linalg.norm(seams[turned] - seams[turned - 1])
+            assert G.SHEET_T - 1e-4 <= gap <= 1.2 * G.SHEET_T, (sheets, book, turned, gap, G.SHEET_T)
+    G.configure(10, 1.4318, pitch=0.0030, sheet_t=0.0024, board_t=0.028)
+    G.set_opening(G.THETA_OPEN)

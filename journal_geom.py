@@ -171,9 +171,20 @@ def open_seam(k, n=None):
     the first pages were sewn below their neighbours and cut through them at the gutter.)"""
     n = _LAYOUT if n is None else n
     up, down = _hump_pieces(n)
+    # The two pages you see touch at the crest (seams one sheet thickness apart), as in a real
+    # book; with half a slot each side there was a dark slot between them down to the spine.
+    # Only when there is a page on both sides (not next to a cover); the pages under them keep
+    # their places.
+    touch = 0.55 * SHEET_T
     if k + 0.5 < n:                                    # turned: on the rising piece, last one at the top
-        return _along(up, (k + 0.5) / max(n, 1e-6))
-    return _along(down, (k + 0.5 - n) / max(N_SHEETS - n, 1e-6))
+        frac = (k + 0.5) / max(n, 1e-6)
+        if k == n - 1 and n < N_SHEETS:
+            frac = max(frac, 1.0 - touch / _arclen(up))
+        return _along(up, frac)
+    frac = (k + 0.5 - n) / max(N_SHEETS - n, 1e-6)
+    if k == n and n > 0:
+        frac = min(frac, touch / _arclen(down))
+    return _along(down, frac)
 
 
 def binding(j):
