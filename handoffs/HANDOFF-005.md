@@ -4,7 +4,7 @@ Written by: HENRY II · Date: 2026-12-11
 Date: 2026-12-11 · Written by: HENRY II · Previous: HANDOFF-004 (on branch `prototype/hand-template`)
 
 ## Current state
-NOT PUSHED: branch `fix/book-design-freeze` (from `main`), commits `7b79562`, `6792fad`, `addb4f1`, `f791a75`, `c09827a`, `1c9c0f1`, `424f862`, `1ed570e` + this handoff update.
+NOT PUSHED: branch `fix/book-design-freeze` (from `main`), commits `7b79562`, `6792fad`, `addb4f1`, `f791a75`, `c09827a`, `1c9c0f1`, `424f862`, `1ed570e`, `b352990`, `77fe481` + handoff updates.
 - Branch `prototype/hand-template` (HENRY IV's hand work, HANDOFF-003/004, FEEDBACK-002/003) untouched and still NOT PUSHED.
 - New build installed in `%LOCALAPPDATA%\Programs\MotionCraft` (still says 0.31.0; version not bumped).
   Backup of the old install: `%LOCALAPPDATA%\Programs\MotionCraft-0.31.0-backup`.
@@ -47,6 +47,10 @@ NOT PUSHED: branch `fix/book-design-freeze` (from `main`), commits `7b79562`, `6
    `G.sheet_state`, so the gap is in the shared shape; the live view just shows it as a thin dark line. Fix:
    `TextBlockBack` now deep shadow brown. NOT done: narrowing the gap itself (changes the shared shape; owner to
    judge the new render first).
+
+- Gutter, real cause (`b352990`, journal_scene.py `spine_coords`/`core_coords`): when open, the 8 mm spine leather was offset *upward* from the hump, so its inner face (and the filler) rose ~5 mm above the pages' bound edges and covered ~4 px of each page = the dark band. Now the thickness goes under the hump as the spine rolls open (`G._spine_roll`). Proven with stills: band 10 px -> 2 px, same as live view. Earlier darker core colour (1ed570e) kept.
+- Busy note (`77fe481`, app.py `_busy_show/_busy_tick/_busy_hide`): after "Change book design..." Save, a note in the middle of the window ("Changing the book size..." / "Saving the book design...") with seconds counting, repainted between steps. Owner asked for it.
+- Installed; backup `MotionCraft-0.31.0-backup-20261211-1038`.
 
 ## Decisions and why
 - Faster code instead of a background thread: simplest fix that removes most of the wait (KISS); ~3 s of work remains, with a wait cursor.
