@@ -17,6 +17,7 @@ from pathlib import Path
 from PySide6.QtCore import QEventLoop, QSettings, QSize, QThread, QTimer, Qt, Signal
 from PySide6.QtGui import QColor, QIcon, QKeySequence, QPainter, QPixmap, QShortcut
 from PySide6.QtWidgets import (
+    QToolButton,
     QApplication, QCheckBox, QComboBox, QDialog, QDoubleSpinBox, QFileDialog, QFormLayout,
     QGroupBox, QHBoxLayout, QInputDialog, QLabel, QListWidget, QListWidgetItem, QMainWindow, QMenu,
     QGridLayout, QMessageBox, QProgressBar, QProgressDialog, QPushButton, QScrollArea, QSlider, QSpinBox,
@@ -798,8 +799,17 @@ class Studio(QMainWindow):
         # Animation tab
         anim = QWidget()
         av = QVBoxLayout(anim)
-        timing = QGroupBox('Timing (seconds)')
-        f = QFormLayout(timing)
+        # SPEC-001 item 5: the steps of the video first; settings fold away below
+        self.timeline_panel = TimelinePanel()
+        self.timeline_panel.changed.connect(self._timeline_changed)
+        self.timeline_panel.closeRequested.connect(self._add_close)
+        self.timeline_panel.openRequested.connect(self._add_open)
+        self.timeline_panel.turnRequested.connect(self._add_turn)
+        self.timeline_panel.flipRequested.connect(self._fast_flip)
+        av.addWidget(self.timeline_panel, 1)
+        move_w, hand_w, time_w = QWidget(), QWidget(), QWidget()
+        fm, fh, ft = QFormLayout(move_w), QFormLayout(hand_w), QFormLayout(time_w)
+        f = fm
         self.opening_style = QComboBox()
         self.opening_style.addItem('Standard cover lift', 'standard')
         self.opening_style.addItem('Cinematic opening and page turns', 'cinematic')
@@ -814,6 +824,7 @@ class Studio(QMainWindow):
         self.turn_style.setToolTip('How each page moves as it turns')
         self.turn_style.currentIndexChanged.connect(self._schedule_live)
         f.addRow('Page turn style', self.turn_style)
+        f = fh
         self.hand_turns = QCheckBox('Show a 3D hand turning the pages')
         self.hand_turns.setToolTip('A right hand reaches in, pinches each page by its edge and turns it.\n'
                                    'It shows in the live view a few seconds after you tick it (Blender works\n'
@@ -875,10 +886,7 @@ class Studio(QMainWindow):
         self.hand_left.toggled.connect(self._update_opening_controls)
         self.opening_style.currentIndexChanged.connect(self._update_opening_controls)
         self.opening_style.currentIndexChanged.connect(self._schedule_live)
-        flip = QPushButton('Add a fast flip…')
-        flip.setToolTip('Flip through many pages quickly, like riffling them with your thumb')
-        flip.clicked.connect(self._fast_flip)
-        f.addRow(flip)
+        f = ft
         self.start_closed = QCheckBox('Start closed, then open the cover')
         self.start_closed.setChecked(True)
         self.start_closed.toggled.connect(self._update_summary)
@@ -896,6 +904,7 @@ class Studio(QMainWindow):
         f.addRow('Pause between turns', self.pause_s)
         f.addRow('Wait before starting', self.start_s)
         f.addRow('Wait at the end', self.end_s)
+        f = fm
         self.smooth = self._slider(0, 100, 100)
         self.smooth.valueChanged.connect(self._schedule_live)
         f.addRow('Smoothness', self.smooth)
@@ -903,12 +912,10 @@ class Studio(QMainWindow):
         self.curl = self._slider(0, 150, 90)
         self.curl.valueChanged.connect(self._schedule_live)
         f.addRow(self.curl_label, self.curl)
-        av.addWidget(timing)
-        self.timeline_panel = TimelinePanel()
-        self.timeline_panel.changed.connect(self._timeline_changed)
-        self.timeline_panel.closeRequested.connect(self._add_close)
-        self.timeline_panel.openRequested.connect(self._add_open)
-        av.addWidget(self.timeline_panel, 1)
+        av.addWidget(self._fold('Timing (for new steps)', time_w, False))
+        av.addWidget(self._fold('How the pages move', move_w, False))
+        hand_fold = self._fold('Hand', hand_w, self.hand_turns.isChecked())
+        av.addWidget(hand_fold)
         tabs.addTab(anim, 'Animation')
 
         # Export tab
@@ -2337,6 +2344,9 @@ class Studio(QMainWindow):
             return
         self._sync_timeline()
         v = self._values()
+        if self.timeline_panel.fps != v['fps']:          # the list shows seconds
+            self.timeline_panel.fps = v['fps']
+            self.timeline_panel.refresh()
         clips = [clip_from_dict(d) for d in (self.edited_clips or [])]
         if clips:
             # what actually plays: the timeline clips (the same list the preview and render use)
@@ -2513,11 +2523,53 @@ class Studio(QMainWindow):
         tl = ClipTimeline(turns, v['fps'], v['start_hold'], v['turn_seconds'], v['pause'],
                           v['end_hold'], open_sec, smoothness=v['smoothness'])
         self.timeline_panel.base_frames = max(2, round(v['turn_seconds'] * v['fps']))
+        self.timeline_panel.fps = v['fps']
         self.edited_clips = [clip_to_dict(c) for c in tl.clips]
         self.timeline_panel.set_clips(tl.clips)
 
+    @staticmethod
+    def _fold(title, body, opened):
+        """A section that folds open and shut with a click on its title."""
+        box = QWidget()
+        v = QVBoxLayout(box)
+        v.setContentsMargins(0, 0, 0, 0)
+        btn = QToolButton()
+        btn.setText(title)
+        btn.setCheckable(True)
+        btn.setChecked(opened)
+        btn.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        btn.setStyleSheet('QToolButton { border: none; font-weight: bold; }')
+        body.setVisible(opened)
+
+        def flip(on):
+            body.setVisible(on)
+            btn.setArrowType(Qt.ArrowType.DownArrow if on else Qt.ArrowType.RightArrow)
+        flip(opened)
+        btn.toggled.connect(flip)
+        v.addWidget(btn)
+        v.addWidget(body)
+        return box
+
+    def _add_turn(self):
+        """+ Turn a page: one turn after the selected step, with a blank page pair if the book needs it."""
+        fps = self._values()['fps']
+        length = max(2, round(self._values()['turn_seconds'] * fps))
+
+        def make(before, tl, at):
+            return [Clip('turn', at, length, smoothness=self._values()['smoothness'])]
+
+        def pages_for(clips):
+            need = 2 * ClipTimeline.from_clips(clips, fps).turns
+            added = 0
+            while self.pages.count() < need:
+                self._add_page_item(None)
+                added += 1
+            return added
+        self._insert_clips(make, pages_for)
+        self.status.setText('Added a page turn. Press Play (or Space) to watch it.')
+
     # ---- open and close anywhere (SPEC-001 item 4) ---------------------------------------------
-    def _insert_clips(self, make):
+    def _insert_clips(self, make, before_commit=None):
         """Add clips after the selected one (or at the end); later clips move later to make room.
         make(clips_so_far, timeline_so_far, frame) -> new clips starting at `frame`, or a message."""
         v = self._values()
@@ -2537,8 +2589,10 @@ class Studio(QMainWindow):
             if later.start >= at - round(0.3 * fps):
                 later.start += length
         clips[idx + 1:idx + 1] = new
-        self.timeline_panel.set_clips(clips)
+        if before_commit is not None and before_commit(clips):
+            self._pages_changed()
         self.timeline_panel.editor.selected = idx + len(new)
+        self.timeline_panel.set_clips(clips)
         self._timeline_changed()
         self._update_summary()
 
@@ -2576,7 +2630,7 @@ class Studio(QMainWindow):
     def _timeline_changed(self):
         self._timeline_hand_edited = True
         self.edited_clips = [clip_to_dict(c) for c in self.timeline_panel.editor.clips()]
-        self._commit_change()                  # one Ctrl+Z step
+        self._note_change()                    # one Ctrl+Z step once typing settles
         self._refresh_live()
 
     def _toggle_play(self):

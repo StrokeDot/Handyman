@@ -1,14 +1,16 @@
-"""Visual timeline panel (step 3): clips you can select, drag, trim and edit.
+"""The list of what happens in the video (SPEC-001 item 5): steps in plain words and seconds.
 
-The panel is a thin Qt shell over `timeline_edit.TimelineEditor`: the list shows the clips,
-dragging reorders them, the buttons and spin boxes call the editor, and `changed` tells the
-app to refresh the scene.
+A thin Qt shell over `timeline_edit.TimelineEditor`: the list shows the steps, dragging reorders
+them, the add buttons ask the app to insert a step, and "This step" edits the selected one at
+once. `changed` tells the app to refresh; the app's Ctrl+Z / Ctrl+Y undo any of it.
 """
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
-    QAbstractItemView, QDoubleSpinBox, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QMenu,
-    QPushButton, QSpinBox, QVBoxLayout, QWidget,
+    QAbstractItemView, QDoubleSpinBox, QFormLayout, QGridLayout, QGroupBox, QHBoxLayout, QLabel,
+    QListWidget, QListWidgetItem, QMenu, QPushButton, QSpinBox, QVBoxLayout, QWidget,
 )
+
+from timeline_edit import TimelineEditor
 
 NAMES = {'open': 'Open the book', 'close': 'Close the book', 'turn': 'Turn a page',
          'turn_back': 'Turn a page back'}
@@ -22,104 +24,140 @@ def clip_name(c):
         name += ' (pages back first)' if c.params.get('riffle') else ' (keep the page)'
     return name
 
-from timeline_edit import TimelineEditor
+
+def clip_line(i, c, fps):
+    """One line of the list: '2. Turn a page  ·  3.4 s -> 5.0 s'."""
+    fps = float(fps) or 30.0
+    return f'{i + 1}. {clip_name(c)}   ·   {c.start / fps:.1f} s → {(c.end + 1) / fps:.1f} s'
 
 
 class TimelinePanel(QWidget):
-    """Select / drag / trim clips; emits `changed` after every edit."""
+    """The steps of the video; emits `changed` after every edit."""
 
     changed = Signal()
     closeRequested = Signal(bool)          # True: turn the pages back first; False: close as it is
-    openRequested = Signal(object)         # None: where it was closed; or a page number
+    openRequested = Signal(object)         # None: where it was closed; 'ask': at a page
+    turnRequested = Signal()
+    flipRequested = Signal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self.editor = TimelineEditor()
         self.base_frames = 30
+        self.fps = 30
         self._updating = False
 
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(4, 4, 4, 4)
-        lay.addWidget(QLabel('<b>Timeline</b> — click a clip; drag to reorder'))
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.addWidget(QLabel('<b>What happens in the video</b>'))
+        hint = QLabel('The steps in order. Click one to change it, drag it to move it. Ctrl+Z undoes.')
+        hint.setObjectName('hint')
+        hint.setWordWrap(True)
+        lay.addWidget(hint)
 
-        # the actions you can add, where you can see them (SPEC-001 items 4 and 5)
-        row = QHBoxLayout()
-        close = QPushButton('Close the book ▾')
-        close.setObjectName('accent')
-        close.setToolTip('Add closing the book after the selected clip (or at the end)')
+        add = QGridLayout()
+        turn = QPushButton('+ Turn a page')
+        turn.setToolTip('Add one page turn after the selected step (or at the end)')
+        turn.clicked.connect(self.turnRequested.emit)
+        back = QPushButton('+ Turn back')
+        back.setToolTip('Turn the last turned page back again, after the selected step')
+        back.clicked.connect(self._back)
+        flip = QPushButton('+ Fast flip…')
+        flip.setToolTip('Flip through many pages quickly, like riffling them with your thumb')
+        flip.clicked.connect(self.flipRequested.emit)
+        close = QPushButton('+ Close the book ▾')
+        close.setToolTip('Close the book after the selected step (or at the end)')
         m = QMenu(close)
         m.addAction('Turn the pages back quickly, then close', lambda: self.closeRequested.emit(True))
         m.addAction('Close it as it is (keep the page)', lambda: self.closeRequested.emit(False))
         close.setMenu(m)
-        opn = QPushButton('Open the book ▾')
-        opn.setObjectName('accent')
-        opn.setToolTip('Add opening the book after the selected clip (or at the end)')
+        opn = QPushButton('+ Open the book ▾')
+        opn.setToolTip('Open the book again after the selected step (or at the end)')
         m = QMenu(opn)
         m.addAction('Open where it was closed', lambda: self.openRequested.emit(None))
         m.addAction('Open at page…', lambda: self.openRequested.emit('ask'))
         opn.setMenu(m)
-        row.addWidget(close)
-        row.addWidget(opn)
-        lay.addLayout(row)
+        for b in (turn, back, flip, close, opn):
+            b.setObjectName('accent')
+        add.addWidget(turn, 0, 0)
+        add.addWidget(back, 0, 1)
+        add.addWidget(flip, 0, 2)
+        add.addWidget(close, 1, 0, 1, 2)
+        add.addWidget(opn, 1, 2)
+        lay.addLayout(add)
 
         self.list = QListWidget()
         self.list.setDragDropMode(QAbstractItemView.DragDropMode.InternalMove)
         self.list.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        self.list.setMinimumHeight(140)
         self.list.itemSelectionChanged.connect(self._selection)
         self.list.model().rowsMoved.connect(self._moved)
         lay.addWidget(self.list, 1)
 
         row = QHBoxLayout()
-        for text, fn in (('Delete', self._delete), ('Duplicate', self._dup), ('Turn back', self._back),
-                         ('Undo', self._undo), ('Redo', self._redo)):
-            b = QPushButton(text)
-            b.clicked.connect(fn)
-            row.addWidget(b)
+        self.del_btn = QPushButton('Delete step')
+        self.del_btn.clicked.connect(self._delete)
+        self.dup_btn = QPushButton('Duplicate step')
+        self.dup_btn.clicked.connect(self._dup)
+        row.addWidget(self.del_btn)
+        row.addWidget(self.dup_btn)
+        row.addStretch(1)
         lay.addLayout(row)
 
-        row = QHBoxLayout()
-        row.addWidget(QLabel('Speed'))
+        self.step_box = QGroupBox('This step')
+        f = QFormLayout(self.step_box)
+        self.start = QDoubleSpinBox()
+        self.start.setRange(0.0, 100000.0)
+        self.start.setDecimals(2)
+        self.start.setSingleStep(0.1)
+        self.start.setSuffix(' s')
+        self.start.setToolTip('When the step starts, in seconds from the beginning of the video')
+        self.length = QDoubleSpinBox()
+        self.length.setRange(0.05, 1000.0)
+        self.length.setDecimals(2)
+        self.length.setSingleStep(0.1)
+        self.length.setSuffix(' s')
+        self.length.setToolTip('How long the step takes')
         self.speed = QDoubleSpinBox()
         self.speed.setRange(0.25, 4.0)
         self.speed.setSingleStep(0.25)
         self.speed.setValue(1.0)
-        self.speed.valueChanged.connect(self._set_speed)
-        row.addWidget(self.speed)
-        row.addWidget(QLabel('Smooth'))
+        self.speed.setSuffix(' ×')
+        self.speed.setToolTip('1 × is the normal speed of a page turn; 2 × takes half the time')
         self.smooth = QSpinBox()
         self.smooth.setRange(0, 100)
         self.smooth.setValue(100)
+        self.smooth.setSuffix(' %')
+        self.smooth.setToolTip('0 % moves at an even pace; 100 % starts and ends gently')
+        f.addRow('Starts at', self.start)
+        f.addRow('Takes', self.length)
+        f.addRow('Speed', self.speed)
+        f.addRow('Smoothness', self.smooth)
+        lay.addWidget(self.step_box)
+        self.start.valueChanged.connect(self._set_start)
+        self.length.valueChanged.connect(self._set_length)
+        self.speed.valueChanged.connect(self._set_speed)
         self.smooth.valueChanged.connect(self._set_smooth)
-        row.addWidget(self.smooth)
-        lay.addLayout(row)
-
-        row = QHBoxLayout()
-        row.addWidget(QLabel('Start'))
-        self.trim_start = QSpinBox()
-        self.trim_start.setRange(0, 1000000)
-        row.addWidget(self.trim_start)
-        row.addWidget(QLabel('Length'))
-        self.trim_len = QSpinBox()
-        self.trim_len.setRange(1, 1000000)
-        row.addWidget(self.trim_len)
-        b = QPushButton('Trim')
-        b.clicked.connect(self._trim)
-        row.addWidget(b)
-        lay.addLayout(row)
+        self._fields()
 
     # -------------------------------------------------------------- data
     def set_clips(self, clips):
+        sel = self.editor.selected
         self.editor = TimelineEditor(clips)
+        if sel is not None:
+            self.editor.select(sel)
         self.refresh()
 
     def refresh(self):
         self._updating = True
+        sel = self.editor.selected
         self.list.clear()
         for i, c in enumerate(self.editor.clips()):
-            item = QListWidgetItem(
-                f'{i + 1}. {clip_name(c)}  ·  start {c.start}  ·  {c.duration}f  ·  smooth {round(c.smoothness * 100)}')
+            item = QListWidgetItem(clip_line(i, c, self.fps))
             item.setData(Qt.ItemDataRole.UserRole, i)
             self.list.addItem(item)
+        if sel is not None and sel < self.list.count():
+            self.list.setCurrentRow(sel)
         self._updating = False
         self._fields()
 
@@ -127,14 +165,23 @@ class TimelinePanel(QWidget):
         clips = self.editor.clips()
         sel = self.editor.selected
         clip = clips[sel] if sel is not None and sel < len(clips) else None
-        for w in (self.speed, self.smooth, self.trim_start, self.trim_len):
-            w.setEnabled(clip is not None)
+        self.step_box.setEnabled(clip is not None)
+        self.del_btn.setEnabled(clip is not None)
+        self.dup_btn.setEnabled(clip is not None)
+        self.step_box.setTitle(f'This step: {clip_name(clip)}' if clip is not None else
+                               'This step (click a step in the list)')
         if clip is not None:
+            fps = float(self.fps) or 30.0
             self._updating = True
+            self.start.setValue(clip.start / fps)
+            self.length.setValue(clip.duration / fps)
             self.smooth.setValue(round(clip.smoothness * 100))
-            self.trim_start.setValue(clip.start)
-            self.trim_len.setValue(clip.duration)
+            self.speed.setValue(max(0.25, min(4.0, self.base_frames / max(1, clip.duration))))
             self._updating = False
+
+    def _edited(self):
+        self.refresh()
+        self.changed.emit()
 
     # ---------------------------------------------------------- handlers
     def _selection(self):
@@ -148,51 +195,38 @@ class TimelinePanel(QWidget):
             return
         order = [self.list.item(i).data(Qt.ItemDataRole.UserRole) for i in range(self.list.count())]
         if self.editor.reorder(order):
-            self.refresh()
-            self.changed.emit()
+            self._edited()
 
     def _delete(self):
         if self.editor.selected is not None and self.editor.delete(self.editor.selected):
-            self.refresh()
-            self.changed.emit()
+            self._edited()
 
     def _dup(self):
         if self.editor.selected is not None and self.editor.duplicate(self.editor.selected):
-            self.refresh()
-            self.changed.emit()
+            self._edited()
 
     def _back(self):
-        """After the selected clip (or the last one), turn the page back again."""
+        """After the selected step (or the last one), turn the page back again."""
         idx = self.editor.selected if self.editor.selected is not None else len(self.editor.clips()) - 1
         if self.editor.add_turn_back(idx):
-            self.refresh()
-            self.changed.emit()
+            self._edited()
 
-    def _undo(self):
-        if self.editor.undo():
-            self.refresh()
-            self.changed.emit()
+    def _set_start(self, v):
+        if not self._updating and self.editor.selected is not None:
+            self.editor.trim(self.editor.selected, start=round(v * float(self.fps)))
+            self._edited()
 
-    def _redo(self):
-        if self.editor.redo():
-            self.refresh()
-            self.changed.emit()
+    def _set_length(self, v):
+        if not self._updating and self.editor.selected is not None:
+            self.editor.trim(self.editor.selected, duration=max(1, round(v * float(self.fps))))
+            self._edited()
 
     def _set_speed(self, v):
         if not self._updating and self.editor.selected is not None:
             self.editor.set_speed(self.editor.selected, v, self.base_frames)
-            self.refresh()
-            self.changed.emit()
+            self._edited()
 
     def _set_smooth(self, v):
         if not self._updating and self.editor.selected is not None:
             self.editor.set_smoothness(self.editor.selected, v / 100)
-            self.refresh()
-            self.changed.emit()
-
-    def _trim(self):
-        if not self._updating and self.editor.selected is not None:
-            self.editor.trim(self.editor.selected, start=self.trim_start.value(),
-                             duration=self.trim_len.value())
-            self.refresh()
-            self.changed.emit()
+            self._edited()
