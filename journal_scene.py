@@ -442,7 +442,9 @@ def build(job):
     if edge_img:
         _darken(m_spine_in, 0.45)
     m_edge = page_edge_material()
-    m_core = color_material('TextBlockBack', (0.16, 0.09, 0.05), 0.75, noise=0.3)
+    # the back of the text block only shows through the gutter between the pages: deep shadow, like
+    # the live view's thin dark line (a lit mid-brown read as a brown band down the middle)
+    m_core = color_material('TextBlockBack', (0.018, 0.011, 0.007), 1.0, noise=0.1)
     paper = book.get('paper_image')
     paper_odd = book.get('paper_odd_image') or paper
     paper_even = book.get('paper_even_image') or paper
