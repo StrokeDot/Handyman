@@ -311,7 +311,11 @@ def spine_coords(theta):
     tang = np.gradient(c, axis=0)
     tang /= np.linalg.norm(tang, axis=1, keepdims=True)
     inward = np.c_[tang[:, 1], -tang[:, 0]]                 # points into the book
-    ci = c + inward * SPINE_LEATHER
+    # Open, the leather's thickness goes under the hump (to the table side): added on top, its
+    # inner face rose above the pages' bound edges and showed as a dark band between the pages.
+    f = G._spine_roll(theta)
+    ci = c + inward * SPINE_LEATHER * (1.0 - f)
+    c = c - inward * SPINE_LEATHER * f
     out = []
     for yy in (-G.HC / 2, G.HC / 2):
         out += [(x, yy, z) for x, z in c]
@@ -347,7 +351,7 @@ def core_coords(theta):
     c = G.spine_curve(theta, SPINE_N)
     tang = np.gradient(c, axis=0)
     tang /= np.linalg.norm(tang, axis=1, keepdims=True)
-    ci = c + np.c_[tang[:, 1], -tang[:, 0]] * (SPINE_LEATHER + 0.001)
+    ci = c + np.c_[tang[:, 1], -tang[:, 0]] * (SPINE_LEATHER * (1.0 - G._spine_roll(theta)) + 0.001)
     # the other side of the filler follows the seams (a column when closed, the hump when open)
     seams = np.array([G.core_seam(jj) for jj in range(G.N_SHEETS)]) - np.array([0.0, 0.0012])
     tt = np.linspace(0, 1, SPINE_N)
