@@ -15,6 +15,7 @@ No change.
 
 ## Complaints
 - Changing the book design froze the app: "stuck super heavy", Windows showed "Not Responding".
+- Render does not match the live view: "the middle is no matching" (brown band in the gutter).
 - First undo only covered pages; owner expected it to cover camera/zoom/settings too.
 
 ## What changed since the last report

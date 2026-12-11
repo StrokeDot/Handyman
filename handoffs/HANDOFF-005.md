@@ -4,7 +4,7 @@ Written by: HENRY II · Date: 2026-12-11
 Date: 2026-12-11 · Written by: HENRY II · Previous: HANDOFF-004 (on branch `prototype/hand-template`)
 
 ## Current state
-NOT PUSHED: branch `fix/book-design-freeze` (from `main`), commits `7b79562`, `6792fad`, `addb4f1`, `f791a75`, `c09827a`, `1c9c0f1` + this handoff update.
+NOT PUSHED: branch `fix/book-design-freeze` (from `main`), commits `7b79562`, `6792fad`, `addb4f1`, `f791a75`, `c09827a`, `1c9c0f1`, `424f862`, `1ed570e` + this handoff update.
 - Branch `prototype/hand-template` (HENRY IV's hand work, HANDOFF-003/004, FEEDBACK-002/003) untouched and still NOT PUSHED.
 - New build installed in `%LOCALAPPDATA%\Programs\MotionCraft` (still says 0.31.0; version not bumped).
   Backup of the old install: `%LOCALAPPDATA%\Programs\MotionCraft-0.31.0-backup`.
@@ -40,6 +40,14 @@ NOT PUSHED: branch `fix/book-design-freeze` (from `main`), commits `7b79562`, `6
    shows a plain message (`test_render_errors.py`). Owner decided: they allow MotionCraft in Windows Security
    themselves and keep saving to Videos\MotionCraft. No AI changed the PC setting.
 
+5. Render vs live view, middle of the open book (commit `1ed570e`): the render showed a light-brown band down
+   the gutter. Proven with single stills (scratch, bundled journal, frame 942): it is `SpineCore` (back of the
+   text block, material `TextBlockBack`, lit mid-brown) seen through a real gap between the left and right top
+   pages (hiding it shows black). Not the `Joint` strip (hiding that changed nothing). Both views use the same
+   `G.sheet_state`, so the gap is in the shared shape; the live view just shows it as a thin dark line. Fix:
+   `TextBlockBack` now deep shadow brown. NOT done: narrowing the gap itself (changes the shared shape; owner to
+   judge the new render first).
+
 ## Decisions and why
 - Faster code instead of a background thread: simplest fix that removes most of the wait (KISS); ~3 s of work remains, with a wait cursor.
 - Delete empties pages instead of removing them: removing shifts every later page; emptying is safer and undoable.
@@ -50,7 +58,7 @@ NOT PUSHED: branch `fix/book-design-freeze` (from `main`), commits `7b79562`, `6
 - Saving a design still does ~3 s of work on the UI thread (the wait cursor shows it).
 
 ## Next steps
-1. DONE: `1c9c0f1` build installed. Backups: `MotionCraft-0.31.0-backup` (original 0.31.0) and `MotionCraft-0.31.0-backup-20261211-0752` (first fix build).
+1. Install the `1ed570e` build (built in `build\dist`; app was open, run `build\install-local.ps1` once closed). Earlier: `1c9c0f1` build installed. Backups: `MotionCraft-0.31.0-backup` (original 0.31.0) and `MotionCraft-0.31.0-backup-20261211-0752` (first fix build).
 2. Owner tests: change book design (incl. a shape change), zoom/camera then Ctrl+Z/Ctrl+Y, the page keys.
 3. On OK: push `fix/book-design-freeze`, merge to main; release only if asked (bump `APP_VERSION`).
 
