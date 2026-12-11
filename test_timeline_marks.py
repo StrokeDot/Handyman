@@ -19,3 +19,16 @@ def test_marks_follow_an_edited_timeline_with_turn_backs():
 def test_marks_on_the_classic_timeline():
     tl = Timeline(2, 30, 1.0, 1.0, 0.5, 1.0, 0.0)
     assert [lab for _, lab in timeline_marks(tl)] == ['1', '2']
+
+
+def test_export_part_by_turns_and_seconds():
+    from clips import export_range
+    tl = ClipTimeline(5, 30, start_hold=1.0, turn_seconds=1.0, pause=0.5, open_seconds=1.0)
+    s = [tl.turn_start(k) for k in range(5)]
+    assert export_range(tl, 'all', 0, 0) == (0, tl.frames - 1)
+    assert export_range(tl, 'turns', 1, 2) == (0, s[2] - 1)                 # "until page 2", with the opening
+    assert export_range(tl, 'turns', 2, 4) == (s[1], s[4] - 1)              # three turnings
+    assert export_range(tl, 'turns', 4, 5) == (s[3], tl.frames - 1)         # to the end after the last turn
+    assert export_range(tl, 'turns', 5, 2) == (s[4], tl.frames - 1)         # "to" before "from": just that turn
+    assert export_range(tl, 'seconds', 0, 10) == (0, min(300, tl.frames - 1))
+    assert export_range(tl, 'seconds', 2.0, 1.0) == (60, 60)

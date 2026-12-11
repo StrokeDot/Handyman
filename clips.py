@@ -226,3 +226,33 @@ def timeline_marks(tl):
     for k in range(int(getattr(tl, 'turns', 0))):
         marks.append((int(tl.turn_start(k)), str(k + 1)))
     return marks
+
+
+def turn_starts(tl):
+    """Start frame of each forward page turn, in time order (turn 1, 2, 3...)."""
+    return [f for f, lab in timeline_marks(tl) if lab.isdigit()]
+
+
+def export_range(tl, mode, a, b):
+    """First and last frame to export (SPEC-001 item 2).
+    mode 'all': the whole animation.
+    mode 'turns': from turn a to turn b (1-based). From turn 1 starts at the very beginning (with
+      the cover opening); to turn b runs until the next turn starts (the page has settled), or to
+      the end after the last turn.
+    mode 'seconds': from a to b seconds."""
+    last = max(0, int(tl.frames) - 1)
+    if mode == 'turns':
+        starts = turn_starts(tl)
+        if starts:
+            a = min(max(int(a), 1), len(starts))
+            b = min(max(int(b), a), len(starts))
+            first = 0 if a == 1 else starts[a - 1]
+            end = starts[b] - 1 if b < len(starts) else last
+            return first, max(first, end)
+        return 0, last
+    if mode == 'seconds':
+        fps = float(tl.fps)
+        first = min(max(int(round(float(a) * fps)), 0), last)
+        end = min(max(int(round(float(b) * fps)), first), last)
+        return first, end
+    return 0, last

@@ -56,7 +56,7 @@ except Exception as _exc:  # PySide6 without OpenGL widgets, or PyOpenGL missing
     LiveView, GL_IMPORT_ERROR = None, str(_exc)
 from page_curl import Timeline, layout_pages
 from timeline_panel import TimelinePanel
-from clips import Clip, ClipTimeline, clip_from_dict, clip_to_dict, timeline_marks
+from clips import Clip, ClipTimeline, clip_from_dict, clip_to_dict, export_range, timeline_marks, turn_starts
 from marked_slider import MarkedSlider
 from version import APP_NAME, APP_VERSION, OLD_NAME
 
@@ -205,7 +205,8 @@ class RenderWorker(QThread):
         out.mkdir(parents=True, exist_ok=True)
         # Journal books can be rendered by several Blenders side by side, each doing one part of
         # the video: one draws on the graphics card while another prepares or saves its frame.
-        n = self.workers if (self.job['book'].get('engine') == 'journal' and not self.job.get('frames')) else 1
+        part = self.job.get('frames')
+        n = self.workers if (self.job['book'].get('engine') == 'journal' and (not part or len(part) > 20)) else 1
         jobs = []
         for k in range(n):
             job = dict(self.job, chunk=[k, n]) if n > 1 else self.job
@@ -910,6 +911,7 @@ class Studio(QMainWindow):
         # Export tab
         exp = QWidget()
         ev = QVBoxLayout(exp)
+        ev.addWidget(self._build_part_box())
         out = QGroupBox('Video')
         f = QFormLayout(out)
         self.resolution = self._combo(RESOLUTIONS)
@@ -2524,6 +2526,10 @@ class Studio(QMainWindow):
         self.scrub.blockSignals(True)
         self.scrub.setRange(0, max(0, total - 1))
         self.scrub.set_marks(timeline_marks(self.live.timeline))
+        if hasattr(self, 'part_mode') and self._part_total != (
+                max(1, len(turn_starts(self.live.timeline))),
+                round(max(0.0, (total - 1) / float(self.live.timeline.fps)), 2)):
+            self._part_changed()
         self.scrub.setValue(frame)
         self.scrub.blockSignals(False)
         fps = self.live.timeline.fps
@@ -2812,10 +2818,122 @@ class Studio(QMainWindow):
             self.webm.setChecked(False)
             self.keep_png.setChecked(True)
         folder = self.output_dir / datetime.now().strftime('Render_%Y-%m-%d_%H-%M-%S')
-        job = self._job(self._values(), folder)
+        frames = None
+        if self.part_mode.currentData() != 'all':
+            first, last = self._part_frames(self._export_timeline())
+            frames = list(range(first, last + 1))
+        job = self._job(self._values(), folder, frames=frames)
         opts = dict(mov=self.mov.isChecked(), webm=self.webm.isChecked(), keep_png=self.keep_png.isChecked(),
                     mov_size=self.mov_size.currentData() or 'small')
         self._start(job, self._render_done, opts)
+
+    # ---- export only part of the animation (SPEC-001 item 2) ---------------------------------
+    def _build_part_box(self):
+        box = QGroupBox('What to export')
+        g = QGridLayout(box)
+        self.part_mode = QComboBox()
+        self.part_mode.addItem('The whole animation', 'all')
+        self.part_mode.addItem('Only some page turns', 'turns')
+        self.part_mode.addItem('From one time to another (seconds)', 'seconds')
+        self.part_mode.setToolTip('Export the whole video, or only a part of it')
+        self.part_from_turn, self.part_to_turn = QSpinBox(), QSpinBox()
+        for sp, tip in ((self.part_from_turn, 'First page turn in the video (turn 1 also keeps the opening)'),
+                        (self.part_to_turn, 'Last page turn in the video (it ends when the page has settled)')):
+            sp.setRange(1, 1)
+            sp.setPrefix('turn ')
+            sp.setToolTip(tip + '.\nThe numbers are the marks on the play bar under the book.')
+        self.part_from_sec, self.part_to_sec = QDoubleSpinBox(), QDoubleSpinBox()
+        for sp in (self.part_from_sec, self.part_to_sec):
+            sp.setRange(0.0, 0.0)
+            sp.setDecimals(1)
+            sp.setSingleStep(0.5)
+            sp.setSuffix(' s')
+        self.part_from_btn, self.part_to_btn = QPushButton('Use slider'), QPushButton('Use slider')
+        for b, which in ((self.part_from_btn, 0), (self.part_to_btn, 1)):
+            b.setToolTip('Take the time the play bar under the book is on')
+            b.clicked.connect(lambda _=False, w=which: self._part_from_slider(w))
+        self.part_info = QLabel()
+        self.part_info.setObjectName('hint')
+        self.part_info.setWordWrap(True)
+        g.addWidget(self.part_mode, 0, 0, 1, 4)
+        self._part_rows = []
+        for r, (lab, turn, sec, btn) in enumerate((('From', self.part_from_turn, self.part_from_sec, self.part_from_btn),
+                                                    ('To', self.part_to_turn, self.part_to_sec, self.part_to_btn)), 1):
+            label = QLabel(lab)
+            g.addWidget(label, r, 0)
+            g.addWidget(turn, r, 1)
+            g.addWidget(sec, r, 2)
+            g.addWidget(btn, r, 3)
+            self._part_rows.append((label, turn, sec, btn))
+        g.addWidget(self.part_info, 3, 0, 1, 4)
+        self.part_mode.currentIndexChanged.connect(self._part_changed)
+        for w in (self.part_from_turn, self.part_to_turn, self.part_from_sec, self.part_to_sec):
+            w.valueChanged.connect(self._part_changed)
+        self._part_total = None
+        self._part_changed()
+        return box
+
+    def _export_timeline(self):
+        """The timeline the video is made from (the live view plays the same one)."""
+        if self.live is not None and getattr(self.live, 'timeline', None) is not None:
+            return self.live.timeline
+        return self._timeline(self._values())
+
+    def _part_limits(self, tl):
+        """Fit the boxes to the timeline (number of turns, length) when it changes."""
+        n = max(1, len(turn_starts(tl)))
+        length = max(0.0, (tl.frames - 1) / float(tl.fps))
+        key = (n, round(length, 2))
+        if key == self._part_total:
+            return
+        fresh = self._part_total is None
+        self._part_total = key
+        for sp in (self.part_from_turn, self.part_to_turn, self.part_from_sec, self.part_to_sec):
+            sp.blockSignals(True)
+        self.part_from_turn.setRange(1, n)
+        self.part_to_turn.setRange(1, n)
+        self.part_from_sec.setRange(0.0, length)
+        self.part_to_sec.setRange(0.0, length)
+        if fresh:
+            self.part_to_turn.setValue(n)
+            self.part_to_sec.setValue(length)
+        for sp in (self.part_from_turn, self.part_to_turn, self.part_from_sec, self.part_to_sec):
+            sp.blockSignals(False)
+
+    def _part_changed(self, *_):
+        mode = self.part_mode.currentData()
+        for label, turn, sec, btn in self._part_rows:
+            label.setVisible(mode != 'all')
+            turn.setVisible(mode == 'turns')
+            sec.setVisible(mode == 'seconds')
+            btn.setVisible(mode == 'seconds')
+        try:
+            tl = self._export_timeline()
+        except Exception:
+            self.part_info.setText('')
+            return
+        self._part_limits(tl)
+        first, last = self._part_frames(tl)
+        fps = float(tl.fps)
+        if mode == 'all':
+            self.part_info.setText(f'The whole video: {(last + 1) / fps:.1f} s.')
+        else:
+            self.part_info.setText(f'Exports {first / fps:.1f} s to {last / fps:.1f} s of the animation: '
+                                   f'a {(last - first + 1) / fps:.1f} s video ({last - first + 1} frames).')
+
+    def _part_frames(self, tl):
+        mode = self.part_mode.currentData()
+        if mode == 'turns':
+            return export_range(tl, 'turns', self.part_from_turn.value(), self.part_to_turn.value())
+        if mode == 'seconds':
+            return export_range(tl, 'seconds', self.part_from_sec.value(), self.part_to_sec.value())
+        return export_range(tl, 'all', 0, 0)
+
+    def _part_from_slider(self, which):
+        tl = self._export_timeline()
+        self._part_limits(tl)
+        t = self.scrub.value() / float(tl.fps)
+        (self.part_from_sec if which == 0 else self.part_to_sec).setValue(t)
 
     def _export_picture(self):
         """SPEC-001 item 3: the frame the slider is on, rendered like the video, as one PNG."""
