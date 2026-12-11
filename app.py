@@ -56,7 +56,8 @@ except Exception as _exc:  # PySide6 without OpenGL widgets, or PyOpenGL missing
     LiveView, GL_IMPORT_ERROR = None, str(_exc)
 from page_curl import Timeline, layout_pages
 from timeline_panel import TimelinePanel
-from clips import Clip, ClipTimeline, clip_from_dict, clip_to_dict, export_range, timeline_marks, turn_starts
+from clips import (Clip, ClipTimeline, clip_from_dict, clip_to_dict, export_range, riffle_frames,
+                   timeline_marks, turn_starts)
 from marked_slider import MarkedSlider
 from version import APP_NAME, APP_VERSION, OLD_NAME
 
@@ -635,7 +636,7 @@ class Studio(QMainWindow):
         self.picture_btn = QPushButton('Export this picture')
         self.picture_btn.setToolTip('Save the moment the slider is on as one PNG picture (same look and size as\n'
                                     'the video, see-through background), e.g. a blank page to draw on in StrokeScribe')
-        self.picture_btn.clicked.connect(self._export_picture)
+        self.picture_btn.clicked.connect(lambda: self._export_picture())
         self.speed = QComboBox()
         self.speed.addItems(['0.25×', '0.5×', '1×', '1.5×', '2×'])
         self.speed.setCurrentText('1×')
@@ -913,6 +914,7 @@ class Studio(QMainWindow):
         # Export tab
         exp = QWidget()
         ev = QVBoxLayout(exp)
+        ev.addWidget(self._build_picture_box())
         ev.addWidget(self._build_part_box())
         out = QGroupBox('Video')
         f = QFormLayout(out)
@@ -1728,6 +1730,9 @@ class Studio(QMainWindow):
                           (QKeySequence('Ctrl+Shift+Z'), self._redo_pages)):
             sc = QShortcut(seq, self)
             sc.activated.connect(slot)
+        # Space plays and pauses, anywhere in the window (text boxes still get their spaces)
+        sc = QShortcut(QKeySequence(Qt.Key.Key_Space), self)
+        sc.activated.connect(self._toggle_play)
 
     def _page_state(self, r):
         item = self.pages.item(r)
@@ -1792,7 +1797,10 @@ class Studio(QMainWindow):
             w.setValue(v)
 
     def _snapshot(self):
-        return ([self._widget_value(w) for w in self._undo_widgets], self._pages_snapshot())
+        # the timeline too (open/close blocks, turns...), so Ctrl+Z undoes those as well
+        clips = json.dumps(self.edited_clips, sort_keys=True) if self.edited_clips else None
+        return ([self._widget_value(w) for w in self._undo_widgets], self._pages_snapshot(),
+                (bool(self._timeline_hand_edited), clips))
 
     def _reset_undo(self):
         """A fresh history (start, or a project was opened)."""
@@ -1822,7 +1830,7 @@ class Studio(QMainWindow):
             self._undo_last = snap
 
     def _restore_state(self, snap):
-        values, pages = snap
+        values, pages, timeline = snap
         self._restoring = True
         try:
             for _ in range(2):                 # a second pass undoes a choice that moved other sliders
@@ -1839,6 +1847,17 @@ class Studio(QMainWindow):
                     self._add_page_item(None)
                     self._put_page_state(self.pages.count() - 1, st)
                 self._pages_changed()
+                self._refresh_live()
+            hand, clips = timeline
+            if (bool(self._timeline_hand_edited), json.dumps(self.edited_clips, sort_keys=True)
+                    if self.edited_clips else None) != timeline:
+                self._timeline_hand_edited = hand
+                self.edited_clips = json.loads(clips) if clips else None
+                if hand and self.edited_clips:
+                    self.timeline_panel.set_clips([clip_from_dict(d) for d in self.edited_clips])
+                else:
+                    self._init_timeline()
+                self._update_summary()
                 self._refresh_live()
         finally:
             self._restoring = False
@@ -2531,17 +2550,10 @@ class Studio(QMainWindow):
             if tl.opening(end) < 0.5 and any(c.kind in ('open', 'close') for c in before):
                 return 'The book is already closed there. Add "Open the book" first.'
             n = int(round(sum(tl.progress(end, k) for k in range(tl.turns))))
-            out, start = [], at
-            if riffle and n:
-                # the same quick flip as "Fast flip": pages a sheet apart in the air
-                total = max(2, round(1.5 * fps))
-                each = max(4, round(total * 0.42))
-                gap = max(1, round((total - each) / max(1, n - 1)), round(each * 0.2))
-                for k in range(n):
-                    out.append(Clip('turn_back', at + k * gap, each, smoothness=0.6))
-                start = max(c.end for c in out) + 1 + round(0.15 * fps)
-            out.append(Clip('close', start, round(1.0 * fps)))
-            return out
+            if riffle and n:      # one block: the pages flip back, then the cover shuts
+                d = riffle_frames(n, fps) + round(0.15 * fps) + round(1.0 * fps)
+                return [Clip('close', at, d, riffle=True)]
+            return [Clip('close', at, round(1.0 * fps))]
         self._insert_clips(make)
         self.status.setText('Added closing the book. Press Play to watch it.')
 
@@ -2564,6 +2576,7 @@ class Studio(QMainWindow):
     def _timeline_changed(self):
         self._timeline_hand_edited = True
         self.edited_clips = [clip_to_dict(c) for c in self.timeline_panel.editor.clips()]
+        self._commit_change()                  # one Ctrl+Z step
         self._refresh_live()
 
     def _toggle_play(self):
@@ -2714,7 +2727,7 @@ class Studio(QMainWindow):
 
     # -------------------------------------------------------------- running
     def _busy(self, busy):
-        for w in (self.render_btn, self.still_btn, self.anim_btn, self.picture_btn):
+        for w in (self.render_btn, self.still_btn, self.anim_btn, self.picture_btn, self.pic_btn2):
             w.setEnabled(not busy)
         self.cancel_btn.setEnabled(busy)
 
@@ -3003,13 +3016,48 @@ class Studio(QMainWindow):
         t = self.scrub.value() / float(tl.fps)
         (self.part_from_sec if which == 0 else self.part_to_sec).setValue(t)
 
-    def _export_picture(self):
-        """SPEC-001 item 3: the frame the slider is on, rendered like the video, as one PNG."""
+    def _build_picture_box(self):
+        box = QGroupBox('A picture instead of a video')
+        f = QFormLayout(box)
+        self.pic_when = QComboBox()
+        self.pic_when.addItem('Where the play bar under the book is', 'slider')
+        self.pic_when.addItem('The open book after page turn…', 'turn')
+        self.pic_turn = QSpinBox()
+        self.pic_turn.setRange(0, 999)
+        self.pic_turn.setSpecialValueText('none yet (just opened)')
+        self.pic_turn.setPrefix('turn ')
+        self.pic_turn.setToolTip('The picture shows the pages once this turn has settled.\n'
+                                 'The numbers are the marks on the play bar.')
+        self.pic_turn.setVisible(False)
+        self.pic_when.currentIndexChanged.connect(
+            lambda _: self.pic_turn.setVisible(self.pic_when.currentData() == 'turn'))
+        btn = QPushButton('Export picture (PNG)')
+        btn.setObjectName('accent')
+        btn.setToolTip('One PNG with a see-through background, same look and size as the video')
+        btn.clicked.connect(lambda: self._export_picture(self._picture_frame()))
+        self.pic_btn2 = btn
+        f.addRow('Show', self.pic_when)
+        f.addRow('', self.pic_turn)
+        f.addRow(btn)
+        return box
+
+    def _picture_frame(self):
+        if self.pic_when.currentData() != 'turn':
+            return None
+        tl = self._export_timeline()
+        n = self.pic_turn.value()
+        starts = turn_starts(tl)
+        if n <= 0:
+            return max(0, starts[0] - 1) if starts else tl.frames - 1
+        return export_range(tl, 'turns', min(n, max(1, len(starts))), min(n, max(1, len(starts))))[1]
+
+    def _export_picture(self, frame=None):
+        """SPEC-001 item 3: the frame the slider is on (or `frame`), rendered like the video, as one PNG."""
         if self.pages.count() == 0:
             QMessageBox.information(self, APP_NAME, 'Add at least one page image first (or a blank page).')
             return
         v = self._values()
-        frame = int(self.scrub.value())
+        frame = int(self.scrub.value()) if frame is None else int(frame)
         self._picture_name = (datetime.now().strftime('Picture_%Y-%m-%d_%H-%M-%S')
                               + f'_at_{frame / max(1, int(v["fps"])):.1f}s.png')
         job = self._job(v, self._scratch('picture'), frames=[frame])

@@ -55,3 +55,16 @@ def test_clip_options_are_saved():
     from clips import clip_from_dict, clip_to_dict
     c = clip_from_dict(clip_to_dict(Clip('open', 5, 30, page=14)))
     assert c.kind == 'open' and c.params == {'page': 14}
+
+
+def test_close_with_pages_back_is_one_block():
+    """Owner: deleting "close" left the page-back flips behind (book stuck on page 1). Now the flip
+    back and the closing are one block: delete it and the turns are as before."""
+    turns = [Clip('turn', 10, 20), Clip('turn', 40, 20), Clip('turn', 70, 20)]
+    close = Clip('close', 100, 80, riffle=True)
+    tl = ClipTimeline.from_clips(turns + [close], 30)
+    assert tl.opening(95) == 1.0
+    end = tl.frames - 1
+    assert [tl.progress(end, k) for k in range(3)] == [0.0, 0.0, 0.0] and tl.opening(end) == 0.0
+    tl = ClipTimeline.from_clips(turns, 30)                  # the block deleted
+    assert [tl.progress(200, k) for k in range(3)] == [1.0, 1.0, 1.0]

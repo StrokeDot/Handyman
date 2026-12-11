@@ -27,6 +27,20 @@ def ease_smooth(t, smoothness=1.0):
     return t + (smooth - t) * clamp(smoothness)
 
 
+def riffle_plan(n, fps):
+    """A quick flip of n pages back (as "Fast flip"): (frames each page takes, frames between two
+    pages leaving). About 1.5 s; pages stay a sheet apart in the air."""
+    total = max(2, round(1.5 * float(fps)))
+    each = max(4, round(total * 0.42))
+    gap = max(1, round((total - each) / max(1, n - 1)), round(each * 0.2))
+    return each, gap
+
+
+def riffle_frames(n, fps):
+    each, gap = riffle_plan(n, fps)
+    return 0 if n <= 0 else (n - 1) * gap + each
+
+
 def speed_duration(base_frames, speed):
     """Frames a clip takes at `speed` (2x = half the frames, 0.5x = double)."""
     s = float(speed) if speed else 1.0
@@ -214,13 +228,28 @@ class ClipTimeline:
                     nxt = len(stack)
                 obj._cover_events.append((c, 1))
             elif c.kind == 'close':
-                obj._cover_events.append((c, -1))
+                if c.params.get('riffle') and stack:
+                    # one block: the turned pages flip back quickly, then the cover shuts
+                    each, gap = riffle_plan(len(stack), fps)
+                    k = 0
+                    while stack:
+                        sub = Clip('turn_back', c.start + k * gap, each, smoothness=0.6)
+                        events.setdefault(stack.pop(), []).append((sub, -1))
+                        k += 1
+                    lid = c.start + (k - 1) * gap + each + max(1, round(0.15 * float(fps)))
+                    cover = Clip('close', lid, max(4, c.end - lid + 1), smoothness=c.smoothness)
+                    nxt = 0
+                    obj._cover_events.append((cover, -1))
+                else:
+                    obj._cover_events.append((c, -1))
         obj._sheet_events = [sorted(events.get(k, []), key=lambda e: e[0].start)
                              for k in range(max(events) + 1 if events else 0)]
         obj._open = next((c for c, w in obj._cover_events if w > 0), None)
         obj.turns = len(obj._sheet_events)
         obj.end = int(end)
-        obj.frames = max((c.end for c in obj.clips), default=0) + 1 + obj.end
+        last = max([c.end for c in obj.clips] + [c.end for c, _ in obj._cover_events]
+                   + [c.end for ev in obj._sheet_events for c, _ in ev], default=0)
+        obj.frames = last + 1 + obj.end
         obj.start = obj._open.start if obj._open else 0
         obj.open = obj._open.duration if obj._open else 0
         obj.turn = obj._turns[0].duration if obj._turns else 0

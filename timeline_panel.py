@@ -18,6 +18,8 @@ def clip_name(c):
     name = NAMES.get(c.kind, c.kind)
     if c.kind == 'open' and c.params.get('page') is not None:
         name += f" at page {c.params['page']}"
+    if c.kind == 'close':
+        name += ' (pages back first)' if c.params.get('riffle') else ' (keep the page)'
     return name
 
 from timeline_edit import TimelineEditor
