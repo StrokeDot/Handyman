@@ -362,7 +362,8 @@ class Studio(QMainWindow):
         self._build()
         self._reload_books(self.settings.value('book', ''))
         self._load_settings()
-        self._init_timeline()
+        if not self._timeline_hand_edited:      # steps saved last time stay as they were
+            self._init_timeline()
         self._update_summary()
         self._update_blender_label()
         self._update_engine_ui()
@@ -2058,6 +2059,7 @@ class Studio(QMainWindow):
                  keep_png=self.keep_png.isChecked(), mov_size=self.mov_size.currentData() or 'small',
                  book=self._book().get('folder') or '',
                  pages=self._page_content())
+        v['timeline_by_hand'] = bool(self._timeline_hand_edited)    # with clip_list: the steps as made
         return v
 
     def _apply_state(self, v):
@@ -2107,7 +2109,35 @@ class Studio(QMainWindow):
             self.mov_size.setCurrentIndex(i)
         if v.get('book'):
             self._reload_books(v['book'])
-        return self._set_pages(v.get('pages', []))
+        missing = self._set_pages(v.get('pages', []))
+        self._restore_steps(v)
+        return missing
+
+    def _restore_steps(self, v):
+        """The timeline steps as they were saved (close, open at a page, moved steps...).
+        Steps that were never edited by hand are rebuilt from the settings instead."""
+        clips = v.get('clip_list')
+        if not hasattr(self, 'timeline_panel'):
+            return
+        if not (v.get('timeline_by_hand') and clips):
+            if self._timeline_hand_edited:      # an older project: its steps come from its settings
+                self._timeline_hand_edited = False
+                self._init_timeline()
+                self._update_summary()
+            return
+        try:
+            steps = [clip_from_dict(d) for d in clips]
+        except (TypeError, ValueError, AttributeError):
+            self.status.setText('The saved steps of the video could not be read; they were made again.')
+            return
+        fps = self._values()['fps']
+        self.timeline_panel.fps = fps
+        self.timeline_panel.base_frames = max(2, round(self._values()['turn_seconds'] * fps))
+        self._timeline_hand_edited = True
+        self.edited_clips = [clip_to_dict(c) for c in steps]
+        self.timeline_panel.set_clips(steps)
+        self._update_summary()
+        self._reset_undo()
 
     # --------------------------------------------------------------- camera
     def _cam(self):
