@@ -56,7 +56,8 @@ except Exception as _exc:  # PySide6 without OpenGL widgets, or PyOpenGL missing
     LiveView, GL_IMPORT_ERROR = None, str(_exc)
 from page_curl import Timeline, layout_pages
 from timeline_panel import TimelinePanel
-from clips import Clip, ClipTimeline, clip_from_dict, clip_to_dict
+from clips import Clip, ClipTimeline, clip_from_dict, clip_to_dict, timeline_marks
+from marked_slider import MarkedSlider
 from version import APP_NAME, APP_VERSION, OLD_NAME
 
 APP_STYLE = """
@@ -625,11 +626,15 @@ class Studio(QMainWindow):
         self.play_btn = QPushButton('▶ Play')
         self.play_btn.setFixedWidth(90)
         self.play_btn.clicked.connect(self._toggle_play)
-        self.scrub = QSlider(Qt.Orientation.Horizontal)
+        self.scrub = MarkedSlider()
         self.scrub.setRange(0, 1)
         self.scrub.valueChanged.connect(self._scrubbed)
         self.time_label = QLabel('0.0 s')
         self.time_label.setFixedWidth(90)
+        self.picture_btn = QPushButton('Export this picture')
+        self.picture_btn.setToolTip('Save the moment the slider is on as one PNG picture (same look and size as\n'
+                                    'the video, see-through background), e.g. a blank page to draw on in StrokeScribe')
+        self.picture_btn.clicked.connect(self._export_picture)
         self.speed = QComboBox()
         self.speed.addItems(['0.25×', '0.5×', '1×', '1.5×', '2×'])
         self.speed.setCurrentText('1×')
@@ -650,8 +655,7 @@ class Studio(QMainWindow):
         self.show_where.toggled.connect(lambda on: self._update_where())
         # row 1: play and the timeline bar (drag it to move through the animation); row 2: options
         self.scrub.setMinimumWidth(240)
-        self.scrub.setToolTip('Drag to move through the animation frame by frame')
-        for wdg in (self.play_btn, self.scrub, self.time_label):
+        for wdg in (self.play_btn, self.scrub, self.time_label, self.picture_btn):
             pb.addWidget(wdg, 1 if wdg is self.scrub else 0)
         pb2.addWidget(QLabel('Speed'))
         for wdg in (self.speed, self.loop, self.drag_pages, self.record, self.show_where):
@@ -2519,6 +2523,7 @@ class Studio(QMainWindow):
     def _live_frame(self, frame, total):
         self.scrub.blockSignals(True)
         self.scrub.setRange(0, max(0, total - 1))
+        self.scrub.set_marks(timeline_marks(self.live.timeline))
         self.scrub.setValue(frame)
         self.scrub.blockSignals(False)
         fps = self.live.timeline.fps
@@ -2635,7 +2640,7 @@ class Studio(QMainWindow):
 
     # -------------------------------------------------------------- running
     def _busy(self, busy):
-        for w in (self.render_btn, self.still_btn, self.anim_btn):
+        for w in (self.render_btn, self.still_btn, self.anim_btn, self.picture_btn):
             w.setEnabled(not busy)
         self.cancel_btn.setEnabled(busy)
 
@@ -2811,6 +2816,36 @@ class Studio(QMainWindow):
         opts = dict(mov=self.mov.isChecked(), webm=self.webm.isChecked(), keep_png=self.keep_png.isChecked(),
                     mov_size=self.mov_size.currentData() or 'small')
         self._start(job, self._render_done, opts)
+
+    def _export_picture(self):
+        """SPEC-001 item 3: the frame the slider is on, rendered like the video, as one PNG."""
+        if self.pages.count() == 0:
+            QMessageBox.information(self, APP_NAME, 'Add at least one page image first (or a blank page).')
+            return
+        v = self._values()
+        frame = int(self.scrub.value())
+        self._picture_name = (datetime.now().strftime('Picture_%Y-%m-%d_%H-%M-%S')
+                              + f'_at_{frame / max(1, int(v["fps"])):.1f}s.png')
+        job = self._job(v, self._scratch('picture'), frames=[frame])
+        self._start(job, self._picture_done)
+
+    def _picture_done(self, folder):
+        self._busy(False)
+        made = sorted(Path(folder).glob('frame_*.png'))
+        if not made:
+            self.status.setText('The picture was not made (Blender saved no image).')
+            return
+        target = self.output_dir / self._picture_name
+        try:
+            self.output_dir.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(made[0], target)
+        except OSError as exc:
+            QMessageBox.warning(self, APP_NAME, f'The picture could not be saved in {self.output_dir}:\n{exc}\n\n'
+                                'Choose another folder with "Change..." next to "Save to" in the Export tab.')
+            return
+        self.last_output = self.output_dir
+        self.status.setText(f'Picture saved: {target}')
+        self._open_output(self.output_dir)
 
     def _render_done(self, folder):
         self._busy(False)

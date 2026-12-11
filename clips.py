@@ -201,3 +201,28 @@ def clip_to_dict(clip):
 def clip_from_dict(d):
     return Clip(d.get('kind', 'turn'), int(d.get('start', 0)), int(d.get('duration', 1)),
                 smoothness=float(d.get('smoothness', 1.0)))
+
+
+def timeline_marks(tl):
+    """Where each action starts on a timeline, for the marks on the play slider:
+    [(frame, label)], in time order. 'Open' for the cover, 1, 2, 3... for each page turn,
+    '<' for a turn back, 'Close' for closing."""
+    marks = []
+    clips = getattr(tl, 'clips', None)
+    if clips is not None:
+        n = 0
+        for c in sorted(clips, key=lambda c: c.start):
+            if c.kind == 'turn':
+                n += 1
+                marks.append((int(c.start), str(n)))
+            elif c.kind == 'turn_back':
+                n = max(0, n - 1)
+                marks.append((int(c.start), '<'))
+            elif c.kind in ('open', 'close'):
+                marks.append((int(c.start), c.kind.capitalize()))
+        return marks
+    if getattr(tl, 'open', 0):
+        marks.append((int(tl.start), 'Open'))
+    for k in range(int(getattr(tl, 'turns', 0))):
+        marks.append((int(tl.turn_start(k)), str(k + 1)))
+    return marks
