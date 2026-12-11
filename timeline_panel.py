@@ -6,9 +6,19 @@ app to refresh the scene.
 """
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
-    QAbstractItemView, QDoubleSpinBox, QHBoxLayout, QLabel, QListWidget, QListWidgetItem,
+    QAbstractItemView, QDoubleSpinBox, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QMenu,
     QPushButton, QSpinBox, QVBoxLayout, QWidget,
 )
+
+NAMES = {'open': 'Open the book', 'close': 'Close the book', 'turn': 'Turn a page',
+         'turn_back': 'Turn a page back'}
+
+
+def clip_name(c):
+    name = NAMES.get(c.kind, c.kind)
+    if c.kind == 'open' and c.params.get('page') is not None:
+        name += f" at page {c.params['page']}"
+    return name
 
 from timeline_edit import TimelineEditor
 
@@ -17,6 +27,8 @@ class TimelinePanel(QWidget):
     """Select / drag / trim clips; emits `changed` after every edit."""
 
     changed = Signal()
+    closeRequested = Signal(bool)          # True: turn the pages back first; False: close as it is
+    openRequested = Signal(object)         # None: where it was closed; or a page number
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -27,6 +39,26 @@ class TimelinePanel(QWidget):
         lay = QVBoxLayout(self)
         lay.setContentsMargins(4, 4, 4, 4)
         lay.addWidget(QLabel('<b>Timeline</b> — click a clip; drag to reorder'))
+
+        # the actions you can add, where you can see them (SPEC-001 items 4 and 5)
+        row = QHBoxLayout()
+        close = QPushButton('Close the book ▾')
+        close.setObjectName('accent')
+        close.setToolTip('Add closing the book after the selected clip (or at the end)')
+        m = QMenu(close)
+        m.addAction('Turn the pages back quickly, then close', lambda: self.closeRequested.emit(True))
+        m.addAction('Close it as it is (keep the page)', lambda: self.closeRequested.emit(False))
+        close.setMenu(m)
+        opn = QPushButton('Open the book ▾')
+        opn.setObjectName('accent')
+        opn.setToolTip('Add opening the book after the selected clip (or at the end)')
+        m = QMenu(opn)
+        m.addAction('Open where it was closed', lambda: self.openRequested.emit(None))
+        m.addAction('Open at page…', lambda: self.openRequested.emit('ask'))
+        opn.setMenu(m)
+        row.addWidget(close)
+        row.addWidget(opn)
+        lay.addLayout(row)
 
         self.list = QListWidget()
         self.list.setDragDropMode(QAbstractItemView.DragDropMode.InternalMove)
@@ -83,7 +115,7 @@ class TimelinePanel(QWidget):
         self.list.clear()
         for i, c in enumerate(self.editor.clips()):
             item = QListWidgetItem(
-                f'{i + 1}. {c.kind}  ·  start {c.start}  ·  {c.duration}f  ·  smooth {round(c.smoothness * 100)}')
+                f'{i + 1}. {clip_name(c)}  ·  start {c.start}  ·  {c.duration}f  ·  smooth {round(c.smoothness * 100)}')
             item.setData(Qt.ItemDataRole.UserRole, i)
             self.list.addItem(item)
         self._updating = False

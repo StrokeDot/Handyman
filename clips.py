@@ -123,7 +123,20 @@ class ClipTimeline:
         self.frames = max(2, self.first_turn + busy + self.end)
 
     def opening(self, frame):
-        return self._open.raw(frame) if self._open else 1.0
+        events = getattr(self, '_cover_events', None)
+        if events is None:
+            return self._open.raw(frame) if self._open else 1.0
+        value = 0.0 if events and events[0][1] > 0 else 1.0   # closed before the first opening
+        for clip, way in events:
+            if frame < clip.start:
+                break
+            r = clip.raw(frame)
+            value = r if way > 0 else 1.0 - r
+        return value
+
+    def first_open_end(self):
+        """Last frame of the first opening (later openings neither slide nor fly the book in)."""
+        return self._open.end if self._open else -1
 
     def turn_start(self, k):
         return self._turns[k].start
@@ -169,18 +182,42 @@ class ClipTimeline:
         obj._turns = sorted((c for c in obj.clips if c.kind == 'turn'), key=lambda c: c.start)
         obj.turns = len(obj._turns)
         # 'turn' turns the next sheet over to the left; 'turn_back' brings the last one turned
-        # back to the right (the same sheet moves again, the other way)
-        obj._sheet_events = [[] for _ in range(obj.turns)]
+        # back to the right (the same sheet moves again, the other way). 'close' shuts the cover
+        # over the pages as they are (the turned ones go with it); 'open' lifts it again, at the
+        # page it was closed at, or at params['page'] (the pages under the cover change at once,
+        # out of sight, before it lifts).
+        events = {}
+        obj._cover_events = []
         stack, nxt = [], 0
-        for c in sorted((c for c in obj.clips if c.kind in ('turn', 'turn_back')), key=lambda c: c.start):
-            if c.kind == 'turn' and nxt < obj.turns:
-                obj._sheet_events[nxt].append((c, 1))
+
+        def instant(k, way, at):
+            events.setdefault(k, []).append((Clip('turn', at - 1, 1, smoothness=0.0), way))
+
+        for c in sorted(obj.clips, key=lambda c: (c.start, c.kind != 'open')):
+            if c.kind == 'turn':
+                events.setdefault(nxt, []).append((c, 1))
                 stack.append(nxt)
                 nxt += 1
             elif c.kind == 'turn_back' and stack:
                 k = stack.pop()
-                obj._sheet_events[k].append((c, -1))
+                events.setdefault(k, []).append((c, -1))
                 nxt = k                                  # (the next turn turns this sheet again)
+            elif c.kind == 'open':
+                page = c.params.get('page')
+                if page is not None:
+                    want = max(0, int(page) // 2)        # turned sheets that show this page
+                    while len(stack) > want:
+                        instant(stack.pop(), -1, c.start)
+                    while len(stack) < want:
+                        instant(len(stack), 1, c.start)
+                        stack.append(len(stack))
+                    nxt = len(stack)
+                obj._cover_events.append((c, 1))
+            elif c.kind == 'close':
+                obj._cover_events.append((c, -1))
+        obj._sheet_events = [sorted(events.get(k, []), key=lambda e: e[0].start)
+                             for k in range(max(events) + 1 if events else 0)]
+        obj._open = next((c for c, w in obj._cover_events if w > 0), None)
         obj.turns = len(obj._sheet_events)
         obj.end = int(end)
         obj.frames = max((c.end for c in obj.clips), default=0) + 1 + obj.end
@@ -194,13 +231,15 @@ class ClipTimeline:
 
 def clip_to_dict(clip):
     """A plain dict for saving / passing a clip between the UI, the scene and the export."""
-    return {'kind': clip.kind, 'start': clip.start, 'duration': clip.duration,
-            'smoothness': clip.smoothness}
+    d = {'kind': clip.kind, 'start': clip.start, 'duration': clip.duration, 'smoothness': clip.smoothness}
+    if clip.params:
+        d['params'] = dict(clip.params)          # e.g. {'page': 14} for "open at page 14"
+    return d
 
 
 def clip_from_dict(d):
     return Clip(d.get('kind', 'turn'), int(d.get('start', 0)), int(d.get('duration', 1)),
-                smoothness=float(d.get('smoothness', 1.0)))
+                smoothness=float(d.get('smoothness', 1.0)), **dict(d.get('params') or {}))
 
 
 def timeline_marks(tl):
@@ -219,6 +258,8 @@ def timeline_marks(tl):
                 n = max(0, n - 1)
                 marks.append((int(c.start), '<'))
             elif c.kind in ('open', 'close'):
+                if c.kind == 'open' and c.params.get('page') is not None:
+                    n = max(0, int(c.params['page']) // 2)
                 marks.append((int(c.start), c.kind.capitalize()))
         return marks
     if getattr(tl, 'open', 0):

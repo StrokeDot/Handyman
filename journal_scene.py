@@ -782,7 +782,7 @@ def main():
         place_camera(cam, job, pose['camera_frac'])
         cw = G.curve_weights(ts)          # only the visible spread is curved; pages under it are flat
         for k, ob in enumerate(obs):
-            state = (ts[k], round(cw[k], 6), turned)
+            state = (ts[k], round(cw[k], 6), turned, round(theta, 6) if ts[k] > 0 else None)
             if state != last[k]:
                 set_coords(ob.data, sheet_coords(k, ts[k], cw[k]))
                 last[k] = state

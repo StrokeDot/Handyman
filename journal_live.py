@@ -77,7 +77,7 @@ class JournalPreview:
     # ------------------------------------------------------------------ meshes
     def sheet(self, k, t, curve=1.0):
         key = (k, round(float(t), 4), round(G.OPEN_W, 4), round(G.OPEN_B, 4), round(float(curve), 4),
-               round(G.TURNED, 4))
+               round(G.TURNED, 4), None if t <= 0 or G.COVER_THETA is None else round(G.COVER_THETA, 4))
         hit = self._cache.get(key)
         if hit is None:
             if len(self._cache) > 600:      # make room first: clearing after storing lost this sheet

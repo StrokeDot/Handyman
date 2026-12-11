@@ -58,7 +58,8 @@ class Scene:
         self.page_count = int(page_count) if page_count else 0
         if clip_list is not None:
             clips = [clip_from_dict(d) for d in clip_list]
-            self.turns = sum(1 for c in clips if c.kind == 'turn')
+            # sheets the clips move (turns, turn backs, opening at a page)
+            self.turns = ClipTimeline.from_clips(clips, fps).turns
             if page_count:
                 # Sheets already flipped on the left when the animation starts. Floor, not round:
                 # a near-zero opening position must mean ZERO left sheets.
@@ -136,9 +137,16 @@ class Scene:
                 sheet_progress.append(0.0)
         if not sheet_progress:
             sheet_progress = [self.progress(frame, k) for k in range(self.turns)]
+        cover = self.cover_pose(self.opening(frame))
+        first_end = getattr(self.timeline, 'first_open_end', lambda: None)()
+        if first_end is not None and frame > first_end >= 0:
+            # opening or closing again later: the book stays where it is (no slide, no fly-in)
+            angle = self.layout.opening(self.opening(frame), slide=False, smoothness=self.smoothness)[0]
+            cover = dict(cover_progress=self.opening(frame), cover_angle=angle, cover_slide=0.0,
+                         opening_style='standard', book_motion=self.cover_pose(1.0)['book_motion'])
         return dict(
             frame=int(frame),
-            **self.cover_pose(self.opening(frame)),
+            **cover,
             smoothness=self.smoothness,
             sheet_progress=sheet_progress,
             active_turn=self.timeline.active_turn(frame),

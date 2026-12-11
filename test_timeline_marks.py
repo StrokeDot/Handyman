@@ -32,3 +32,26 @@ def test_export_part_by_turns_and_seconds():
     assert export_range(tl, 'turns', 5, 2) == (s[4], tl.frames - 1)         # "to" before "from": just that turn
     assert export_range(tl, 'seconds', 0, 10) == (0, min(300, tl.frames - 1))
     assert export_range(tl, 'seconds', 2.0, 1.0) == (60, 60)
+
+
+def test_close_and_open_again_anywhere():
+    """SPEC-001 item 4: open, turn, close as it is, open again at another page, turn, close."""
+    clips = [Clip('open', 0, 30), Clip('turn', 40, 20), Clip('turn', 70, 20), Clip('close', 100, 30),
+             Clip('open', 140, 30), Clip('turn', 180, 20), Clip('close', 210, 30),
+             Clip('open', 250, 30, page=14), Clip('close', 290, 30)]
+    tl = ClipTimeline.from_clips(clips, 30)
+    # the cover: closed, open, closed again (pages kept), open, closed, open, closed
+    assert tl.opening(0) == 0.0 and tl.opening(35) == 1.0 and tl.opening(129) == 0.0
+    assert tl.opening(170) == 1.0 and tl.opening(240) == 0.0 and tl.opening(280) == 1.0
+    turned = lambda f: [round(tl.progress(f, k), 3) for k in range(tl.turns)]
+    assert turned(129)[:2] == [1.0, 1.0]           # closed as it was: two pages stayed turned
+    assert turned(205)[:3] == [1.0, 1.0, 1.0]      # reopened where it was closed, one more turn
+    assert sum(turned(285)) == 7.0                 # opened at page 14: 7 pages turned
+    assert tl.turns == 7
+    assert [lab for _, lab in timeline_marks(tl)][:4] == ['Open', '1', '2', 'Close']
+
+
+def test_clip_options_are_saved():
+    from clips import clip_from_dict, clip_to_dict
+    c = clip_from_dict(clip_to_dict(Clip('open', 5, 30, page=14)))
+    assert c.kind == 'open' and c.params == {'page': 14}

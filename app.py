@@ -905,6 +905,8 @@ class Studio(QMainWindow):
         av.addWidget(timing)
         self.timeline_panel = TimelinePanel()
         self.timeline_panel.changed.connect(self._timeline_changed)
+        self.timeline_panel.closeRequested.connect(self._add_close)
+        self.timeline_panel.openRequested.connect(self._add_open)
         av.addWidget(self.timeline_panel, 1)
         tabs.addTab(anim, 'Animation')
 
@@ -2339,6 +2341,8 @@ class Studio(QMainWindow):
             self._init_timeline()
             return
         clips = [clip_from_dict(d) for d in (self.edited_clips or [])]
+        if any(c.kind in ('close', 'turn_back') or c.params.get('page') is not None for c in clips):
+            return       # a sequence built by hand (closing, turning back, reopening): keep it as it is
         turn_clips = [c for c in clips if c.kind == 'turn']
         if len(turn_clips) == turns:
             return
@@ -2492,6 +2496,70 @@ class Studio(QMainWindow):
         self.timeline_panel.base_frames = max(2, round(v['turn_seconds'] * v['fps']))
         self.edited_clips = [clip_to_dict(c) for c in tl.clips]
         self.timeline_panel.set_clips(tl.clips)
+
+    # ---- open and close anywhere (SPEC-001 item 4) ---------------------------------------------
+    def _insert_clips(self, make):
+        """Add clips after the selected one (or at the end); later clips move later to make room.
+        make(clips_so_far, timeline_so_far, frame) -> new clips starting at `frame`, or a message."""
+        v = self._values()
+        fps = v['fps']
+        clips = [copy.copy(c) for c in self.timeline_panel.editor.clips()]
+        sel = self.timeline_panel.editor.selected
+        idx = sel if sel is not None and sel < len(clips) else len(clips) - 1
+        before = sorted(clips[:idx + 1], key=lambda c: c.start)
+        at = (max((c.end for c in before), default=-1) + 1) + round(0.3 * fps)
+        tl = ClipTimeline.from_clips(before, fps)
+        new = make(before, tl, at)
+        if isinstance(new, str):
+            QMessageBox.information(self, APP_NAME, new)
+            return
+        length = max(c.end for c in new) - at + 1 + round(0.3 * fps)
+        for later in clips[idx + 1:]:
+            if later.start >= at - round(0.3 * fps):
+                later.start += length
+        clips[idx + 1:idx + 1] = new
+        self.timeline_panel.set_clips(clips)
+        self.timeline_panel.editor.selected = idx + len(new)
+        self._timeline_changed()
+        self._update_summary()
+
+    def _add_close(self, riffle):
+        fps = self._values()['fps']
+
+        def make(before, tl, at):
+            end = at - 1
+            if tl.opening(end) < 0.5 and any(c.kind in ('open', 'close') for c in before):
+                return 'The book is already closed there. Add "Open the book" first.'
+            n = int(round(sum(tl.progress(end, k) for k in range(tl.turns))))
+            out, start = [], at
+            if riffle and n:
+                # the same quick flip as "Fast flip": pages a sheet apart in the air
+                total = max(2, round(1.5 * fps))
+                each = max(4, round(total * 0.42))
+                gap = max(1, round((total - each) / max(1, n - 1)), round(each * 0.2))
+                for k in range(n):
+                    out.append(Clip('turn_back', at + k * gap, each, smoothness=0.6))
+                start = max(c.end for c in out) + 1 + round(0.15 * fps)
+            out.append(Clip('close', start, round(1.0 * fps)))
+            return out
+        self._insert_clips(make)
+        self.status.setText('Added closing the book. Press Play to watch it.')
+
+    def _add_open(self, page):
+        fps = self._values()['fps']
+        if page == 'ask':
+            last = max(1, self.pages.count())
+            page, ok = QInputDialog.getInt(self, 'Open at page', 'Open the book at page:', 1, 1, last)
+            if not ok:
+                return
+
+        def make(before, tl, at):
+            if tl.opening(at - 1) > 0.5 or not any(c.kind in ('open', 'close') for c in before):
+                return 'The book is already open there. Add "Close the book" first.'
+            extra = {} if page is None else {'page': int(page)}
+            return [Clip('open', at, round(1.2 * fps), **extra)]
+        self._insert_clips(make)
+        self.status.setText('Added opening the book. Press Play to watch it.')
 
     def _timeline_changed(self):
         self._timeline_hand_edited = True
