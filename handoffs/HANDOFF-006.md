@@ -5,7 +5,7 @@ Date: 2026-12-11 · Written by: HENRY II · Previous: HANDOFF-005
 
 ## Current state
 NOT PUSHED: branch `fix/book-design-freeze`, everything in HANDOFF-005 plus `767cb2a` (+ this handoff).
-- New build is in `build\dist\MotionCraft` but NOT installed yet: install-local.ps1 failed because
+- INSTALLED after the owner closed the app (backup `MotionCraft-0.31.0-backup-20261211-1540`; the 1539 one is from the failed first try).
   MotionCraft was open (MotionCraft.exe locked; the script's own "is it running" check missed it).
   Nothing in the installed app was replaced. It left an extra backup `MotionCraft-0.31.0-backup-20261211-1539`.
   To install: close MotionCraft, run `build\install-local.ps1` in a real terminal.
