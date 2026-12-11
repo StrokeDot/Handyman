@@ -1182,9 +1182,9 @@ class Studio(QMainWindow):
             dlg = JournalDialog(self._book(), self, preview=preview)
             if dlg.exec() == QDialog.DialogCode.Accepted:
                 QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)    # a few seconds of work: show it
-                reshaped = dlg.shape_changed()
-                self._busy_show('Changing the book size...' if reshaped else 'Saving the book design...')
                 try:
+                    reshaped = dlg.shape_changed()
+                    self._busy_show('Changing the book size...' if reshaped else 'Saving the book design...')
                     saved = templates.save(dlg.result_book(), None, dlg.new_images)
                     self._busy_tick()
                     self._reload_books(saved['folder'])
@@ -1209,18 +1209,18 @@ class Studio(QMainWindow):
     def _busy_show(self, text):
         """A small note in the middle of the window while the app works for a few seconds. The work
         runs right here, so the note is repainted (with the time so far) at each step."""
-        if getattr(self, '_busy', None) is None:
-            self._busy = QLabel(self)
-            self._busy.setObjectName('busy')
-            self._busy.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        if getattr(self, '_busy_note', None) is None:
+            self._busy_note = QLabel(self)
+            self._busy_note.setObjectName('busy')
+            self._busy_note.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._busy_text, self._busy_t0 = text, time.monotonic()
-        self._busy.show()
-        self._busy.raise_()
+        self._busy_note.show()
+        self._busy_note.raise_()
         self._busy_tick()
 
     def _busy_tick(self):
-        b = getattr(self, '_busy', None)
-        if b is None or not b.isVisible():
+        b = getattr(self, '_busy_note', None)
+        if b is None or b.isHidden():
             return
         b.setText(f'{self._busy_text}\n{time.monotonic() - self._busy_t0:.1f} s')
         b.adjustSize()
@@ -1230,8 +1230,8 @@ class Studio(QMainWindow):
         QApplication.processEvents(QEventLoop.ProcessEventsFlag.ExcludeUserInputEvents)
 
     def _busy_hide(self):
-        if getattr(self, '_busy', None) is not None:
-            self._busy.hide()
+        if getattr(self, '_busy_note', None) is not None:
+            self._busy_note.hide()
 
     def _rescale_pictures(self, old_aspect, new_aspect):
         """Pictures and text on the pages follow a new page shape. Their place is kept as a share of
