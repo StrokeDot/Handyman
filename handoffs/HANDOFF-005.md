@@ -58,7 +58,8 @@ NOT PUSHED: branch `fix/book-design-freeze` (from `main`), commits `7b79562`, `6
 - Saving a design still does ~3 s of work on the UI thread (the wait cursor shows it).
 
 ## Next steps
-1. Install the `1ed570e` build (built in `build\dist`; app was open, run `build\install-local.ps1` once closed). Earlier: `1c9c0f1` build installed. Backups: `MotionCraft-0.31.0-backup` (original 0.31.0) and `MotionCraft-0.31.0-backup-20261211-0752` (first fix build).
+1. DONE: `1ed570e` build installed. Backups in `%LOCALAPPDATA%\Programs`: `MotionCraft-0.31.0-backup` (original),
+   `-20261211-0752` (first fix build), `-20261211-0823` (`1c9c0f1` build). Backups: `MotionCraft-0.31.0-backup` (original 0.31.0) and `MotionCraft-0.31.0-backup-20261211-0752` (first fix build).
 2. Owner tests: change book design (incl. a shape change), zoom/camera then Ctrl+Z/Ctrl+Y, the page keys.
 3. On OK: push `fix/book-design-freeze`, merge to main; release only if asked (bump `APP_VERSION`).
 
