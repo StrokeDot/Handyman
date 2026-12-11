@@ -29,6 +29,7 @@ import book_model
 import camera_fit as cf
 import encode
 import paths
+import picture_finder
 import picture_store
 import templates
 import updater
@@ -1984,42 +1985,129 @@ class Studio(QMainWindow):
 
     def _set_pages(self, pages):
         self.pages.clear()
-        lost = []                     # 'page N: file name' for every picture that could not be found
-        for n, p in enumerate(pages, 1):
+        lost = []      # every picture that could not be found: {'row', 'old', 'layer' (or None), 'at'}
+        for n, p in enumerate(pages):
             if p is None:
                 self._add_page_item(None)
             elif isinstance(p, dict):
-                layers = [l for l in (p.get('layers') or []) if Path(l.get('image', '')).exists()]
-                lost += [f'page {n}: {Path(l.get("image", "")).name}' for l in (p.get('layers') or [])
-                         if l not in layers]
+                layers = []
+                for at, l in enumerate(p.get('layers') or []):
+                    if Path(l.get('image', '')).exists():
+                        layers.append(l)
+                    else:
+                        lost.append({'row': n, 'old': l.get('image', ''), 'layer': dict(l), 'at': at})
                 image = p.get('image')
                 if image and not Path(image).exists():
-                    lost.append(f'page {n}: {Path(image).name}')
+                    lost.append({'row': n, 'old': image, 'layer': None, 'at': 0})
                     image = None
                 self._add_page_item(image, p.get('text', ''), layers)
             elif not p or Path(p).exists():
                 self._add_page_item(p)
             else:
-                lost.append(f'page {n}: {Path(p).name}')
+                lost.append({'row': n, 'old': p, 'layer': None, 'at': 0})
                 self._add_page_item(None)        # keep the page, so later pages stay where they were
         self._pages_changed()
         self._reset_undo()            # a newly opened project starts a fresh history
         self._lost_pictures = lost
         return len(lost)
 
+    @staticmethod
+    def _lost_lines(lost):
+        lines = [f'page {x["row"] + 1}: {Path(x["old"]).name}' for x in lost]
+        return '\n'.join(lines[:12]) + ('\n...' if len(lines) > 12 else '')
+
     def _tell_lost_pictures(self):
-        """Say which pictures were not found, instead of dropping them quietly."""
+        """Say which pictures were not found, instead of dropping them quietly, and offer to look
+        for them on this PC (owner request 2026-12-11)."""
         lost = getattr(self, '_lost_pictures', [])
-        if lost:
-            box = QMessageBox(QMessageBox.Icon.Warning, APP_NAME,
-                'These pictures could not be found, so their pages are blank now:\n\n'
-                + '\n'.join(lost[:12]) + ('\n...' if len(lost) > 12 else '') +
-                '\n\nThey were probably moved or deleted. Put them back on the pages with '
-                '"Pictures and text on these pages...". From now on MotionCraft keeps its own copy '
-                'of every picture you place, so this will not happen again.', parent=self)
-            box.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
-            box.open()                         # does not hold up the app (or a test) waiting for a click
-            self._lost_pictures = []
+        if not lost:
+            return
+        self._lost_pictures = []
+        box = QMessageBox(QMessageBox.Icon.Warning, APP_NAME,
+                          'These pictures could not be found, so their pages are blank now:\n\n'
+                          + self._lost_lines(lost) +
+                          '\n\nThey were probably moved or renamed. MotionCraft can look for them by '
+                          'their file name and put them back.', parent=self)
+        search = box.addButton('Search this PC', QMessageBox.ButtonRole.AcceptRole)
+        folder = box.addButton('Look in a folder...', QMessageBox.ButtonRole.ActionRole)
+        box.addButton('Leave them blank', QMessageBox.ButtonRole.RejectRole)
+        box.setDefaultButton(search)
+        box.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+
+        def clicked(button):
+            if button is search:
+                self._find_lost_pictures(lost, picture_finder.search_roots())
+            elif button is folder:
+                d = QFileDialog.getExistingDirectory(self, 'Where are the pictures now?',
+                                                     self.settings.value('img_dir', ''))
+                if d:
+                    self._find_lost_pictures(lost, [d])
+                else:
+                    self._lost_pictures = lost
+                    QTimer.singleShot(0, self._tell_lost_pictures)    # ask again
+        box.buttonClicked.connect(clicked)
+        box.open()                         # does not hold up the app (or a test) waiting for a click
+
+    def _find_lost_pictures(self, lost, roots):
+        """Look for the lost pictures in the background; the app stays usable meanwhile."""
+        olds = list(dict.fromkeys(x['old'] for x in lost))
+        stop = threading.Event()
+        result = {}
+        note = {'folder': ''}
+
+        def work():
+            result.update(picture_finder.find(olds, roots, stop.is_set,
+                                              lambda f: note.__setitem__('folder', f)))
+
+        wait = QProgressDialog(f'Looking for {len(olds)} picture(s) on this PC...', 'Stop', 0, 0, self)
+        wait.setWindowTitle(APP_NAME)
+        wait.setMinimumDuration(0)
+        wait.setAutoClose(False)
+        wait.canceled.connect(stop.set)
+        wait.show()
+        job = threading.Thread(target=work, daemon=True)
+        job.start()
+        timer = QTimer(self)
+
+        def tick():
+            if job.is_alive():
+                if note['folder']:
+                    wait.setLabelText(f'Looking for {len(olds)} picture(s) on this PC...\n'
+                                      f'{note["folder"][:90]}')
+                return
+            timer.stop()
+            wait.close()
+            self._put_back_pictures(lost, result, stopped=stop.is_set())
+        timer.timeout.connect(tick)
+        timer.start(150)
+
+    def _put_back_pictures(self, lost, found, stopped=False):
+        back, still = 0, []
+        for x in sorted(lost, key=lambda x: x['at']):
+            new = found.get(x['old'])
+            item = self.pages.item(x['row']) if x['row'] < self.pages.count() else None
+            if not new or item is None:
+                still.append(x)
+                continue
+            if x['layer'] is None:
+                item.setData(Qt.ItemDataRole.UserRole, picture_store.keep(new))
+            else:
+                layers = list(item.data(self.LAYERS_ROLE) or [])
+                layers.insert(min(x['at'], len(layers)), dict(x['layer'], image=picture_store.keep(new)))
+                item.setData(self.LAYERS_ROLE, layers)
+            back += 1
+        if back:
+            self._pages_changed()
+            self._refresh_live()
+            self._note_change()
+        text = f'Found {back} of {len(lost)} picture(s) and put them back on their pages.'
+        if still:
+            text += (' Stopped before the end. ' if stopped else ' ') + \
+                'Not found:\n\n' + self._lost_lines(still)
+        self.status.setText(text.split('\n')[0])
+        box = QMessageBox(QMessageBox.Icon.Information, APP_NAME, text, parent=self)
+        box.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        box.open()
 
     # ------------------------------------------------------------- settings
     def _values(self):
