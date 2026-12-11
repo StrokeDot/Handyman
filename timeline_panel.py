@@ -21,7 +21,10 @@ def clip_name(c):
     if c.kind == 'open' and c.params.get('page') is not None:
         name += f" at page {c.params['page']}"
     if c.kind == 'close':
-        name += ' (pages back first)' if c.params.get('riffle') else ' (keep the page)'
+        if c.params.get('cover_follows'):
+            name += ' (pages back, cover right after)'
+        else:
+            name += ' (pages back first)' if c.params.get('riffle') else ' (keep the page)'
     return name
 
 
@@ -35,7 +38,7 @@ class TimelinePanel(QWidget):
     """The steps of the video; emits `changed` after every edit."""
 
     changed = Signal()
-    closeRequested = Signal(bool)          # True: turn the pages back first; False: close as it is
+    closeRequested = Signal(str)           # 'riffle', 'follow' (cover right after the pages) or 'as_is'
     openRequested = Signal(object)         # None: where it was closed; 'ask': at a page
     turnRequested = Signal()
     flipRequested = Signal()
@@ -68,8 +71,10 @@ class TimelinePanel(QWidget):
         close = QPushButton('+ Close the book ▾')
         close.setToolTip('Close the book after the selected step (or at the end)')
         m = QMenu(close)
-        m.addAction('Turn the pages back quickly, then close', lambda: self.closeRequested.emit(True))
-        m.addAction('Close it as it is (keep the page)', lambda: self.closeRequested.emit(False))
+        m.addAction('Turn the pages back quickly, then close', lambda: self.closeRequested.emit('riffle'))
+        m.addAction('Turn the pages back, the cover follows at once',
+                    lambda: self.closeRequested.emit('follow'))
+        m.addAction('Close it as it is (keep the page)', lambda: self.closeRequested.emit('as_is'))
         close.setMenu(m)
         opn = QPushButton('+ Open the book ▾')
         opn.setToolTip('Open the book again after the selected step (or at the end)')

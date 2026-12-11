@@ -229,15 +229,20 @@ class ClipTimeline:
                 obj._cover_events.append((c, 1))
             elif c.kind == 'close':
                 if c.params.get('riffle') and stack:
-                    # one block: the turned pages flip back quickly, then the cover shuts
-                    each, gap = riffle_plan(len(stack), fps)
+                    # one block: the turned pages flip back quickly, then the cover shuts; with
+                    # cover_follows the cover goes like one more page, at the pages' own speed
+                    follows = bool(c.params.get('cover_follows'))
+                    each, gap = riffle_plan(len(stack) + (1 if follows else 0), fps)
                     k = 0
                     while stack:
                         sub = Clip('turn_back', c.start + k * gap, each, smoothness=0.6)
                         events.setdefault(stack.pop(), []).append((sub, -1))
                         k += 1
-                    lid = c.start + (k - 1) * gap + each + max(1, round(0.15 * float(fps)))
-                    cover = Clip('close', lid, max(4, c.end - lid + 1), smoothness=c.smoothness)
+                    if follows:
+                        cover = Clip('close', c.start + k * gap, each, smoothness=0.6)
+                    else:
+                        lid = c.start + (k - 1) * gap + each + max(1, round(0.15 * float(fps)))
+                        cover = Clip('close', lid, max(4, c.end - lid + 1), smoothness=c.smoothness)
                     nxt = 0
                     obj._cover_events.append((cover, -1))
                 else:
@@ -256,6 +261,31 @@ class ClipTimeline:
         obj.pause = 0
         obj.first_turn = obj._turns[0].start if obj._turns else 0
         return obj
+
+
+def open_before_turns(clips, fps):
+    """A page can't turn while the book is shut: before a turn that comes after "Close the book"
+    (with no "Open the book" between), add "Open the book" (where it was closed); the turn and
+    everything after it move later to make room. Returns (clips, how many Opens were added)."""
+    out = sorted(clips, key=lambda c: (c.start, c.kind != 'open'))
+    length, pause = round(1.2 * float(fps)), round(0.3 * float(fps))
+    added, closed, i = 0, False, 0
+    while i < len(out):
+        c = out[i]
+        if c.kind == 'close':
+            closed = True
+        elif c.kind == 'open':
+            closed = False
+        elif closed and c.kind in ('turn', 'turn_back'):
+            at = c.start
+            for later in out[i:]:
+                later.start += length + pause
+            out.insert(i, Clip('open', at, length))
+            added += 1
+            closed = False
+            i += 1
+        i += 1
+    return out, added
 
 
 def clip_to_dict(clip):

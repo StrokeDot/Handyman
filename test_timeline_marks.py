@@ -94,3 +94,53 @@ def test_changing_a_start_time_keeps_the_list_in_time_order():
     ed.trim(2, start=20)
     assert [c.kind for c in ed.clips()] == ['turn', 'close', 'turn']
     assert ed.selected == 1
+
+
+def test_a_turn_after_close_opens_the_book_first():
+    """Owner report 2026-12-11: after Close, the next turn flipped a page on the shut cover."""
+    from clips import open_before_turns
+    fps = 30
+    clips = [Clip('open', 0, 30), Clip('turn', 40, 50), Clip('close', 100, 30),
+             Clip('turn', 140, 50), Clip('turn', 200, 50)]
+    out, added = open_before_turns(clips, fps)
+    assert added == 1
+    assert [c.kind for c in out] == ['open', 'turn', 'close', 'open', 'turn', 'turn']
+    assert out[3].start == 140 and not out[3].params          # opens where it was closed
+    assert out[4].start >= out[3].start + out[3].duration      # the turn waits for the cover
+    tl = ClipTimeline.from_clips(out, fps)
+    assert tl.opening(out[4].start) > 0.99                     # the book is open for that turn
+    again, more = open_before_turns(out, fps)
+    assert more == 0                                           # nothing added twice
+
+
+def test_close_with_the_cover_following_the_pages():
+    from clips import riffle_frames
+    fps = 30
+    turns = [Clip('turn', 40 + 60 * k, 50) for k in range(3)]
+    at = turns[-1].end + 10
+    close = Clip('close', at, riffle_frames(4, fps), riffle=True, cover_follows=True)
+    tl = ClipTimeline.from_clips([Clip('open', 0, 30)] + turns + [close], fps)
+    cover = [c for c, way in tl._cover_events if way < 0][0]
+    last_page = max(c.start for ev in tl._sheet_events for c, way in ev if way < 0 and c.start >= at)
+    assert cover.start > last_page                          # the cover goes right after the last page
+    assert cover.end <= close.end                           # ... within the block, no extra wait
+    assert tl.opening(close.end) < 0.01
+
+
+def test_pictures_are_kept_in_motioncrafts_own_folder(tmp_path, monkeypatch):
+    """Owner report 2026-12-11: a moved picture folder emptied the pages."""
+    import os
+    import paths
+    import picture_store
+    monkeypatch.setattr(paths, 'user_dir', lambda: tmp_path / 'data')
+    (tmp_path / 'data').mkdir()
+    pic = tmp_path / 'Young Arthur.png'
+    pic.write_bytes(b'not really a png')
+    kept = picture_store.keep(str(pic))
+    assert os.path.dirname(kept) == str(tmp_path / 'data' / 'pictures')
+    assert picture_store.keep(str(pic)) == kept                # stored once
+    assert picture_store.keep(kept) == kept
+    pic.unlink()                                               # the original is moved away
+    assert open(kept, 'rb').read() == b'not really a png'
+    assert picture_store.keep_layers([{'image': kept, 'x': 0.5}])[0]['image'] == kept
+    assert picture_store.keep(str(tmp_path / 'gone.png')) == str(tmp_path / 'gone.png')

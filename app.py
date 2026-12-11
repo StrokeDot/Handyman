@@ -29,6 +29,7 @@ import book_model
 import camera_fit as cf
 import encode
 import paths
+import picture_store
 import templates
 import updater
 
@@ -57,8 +58,8 @@ except Exception as _exc:  # PySide6 without OpenGL widgets, or PyOpenGL missing
     LiveView, GL_IMPORT_ERROR = None, str(_exc)
 from page_curl import Timeline, layout_pages
 from timeline_panel import TimelinePanel
-from clips import (Clip, ClipTimeline, clip_from_dict, clip_to_dict, export_range, riffle_frames,
-                   timeline_marks, turn_starts)
+from clips import (Clip, ClipTimeline, clip_from_dict, clip_to_dict, export_range, open_before_turns,
+                   riffle_frames, timeline_marks, turn_starts)
 from marked_slider import MarkedSlider
 from version import APP_NAME, APP_VERSION, OLD_NAME
 
@@ -1302,9 +1303,9 @@ class Studio(QMainWindow):
         out = []
         for i in range(self.pages.count()):
             item = self.pages.item(i)
-            path = item.data(Qt.ItemDataRole.UserRole) or None
+            path = picture_store.keep(item.data(Qt.ItemDataRole.UserRole) or None)
             text = item.data(self.TEXT_ROLE) or None
-            layers = self._page_layers(i)
+            layers = picture_store.keep_layers(self._page_layers(i))
             if text:
                 side = {'kind': 'text', 'text': text}
             elif path:
@@ -1982,21 +1983,42 @@ class Studio(QMainWindow):
 
     def _set_pages(self, pages):
         self.pages.clear()
-        missing = 0
-        for p in pages:
+        lost = []                     # 'page N: file name' for every picture that could not be found
+        for n, p in enumerate(pages, 1):
             if p is None:
                 self._add_page_item(None)
             elif isinstance(p, dict):
                 layers = [l for l in (p.get('layers') or []) if Path(l.get('image', '')).exists()]
-                missing += len(p.get('layers') or []) - len(layers)
-                self._add_page_item(p.get('image'), p.get('text', ''), layers)
+                lost += [f'page {n}: {Path(l.get("image", "")).name}' for l in (p.get('layers') or [])
+                         if l not in layers]
+                image = p.get('image')
+                if image and not Path(image).exists():
+                    lost.append(f'page {n}: {Path(image).name}')
+                    image = None
+                self._add_page_item(image, p.get('text', ''), layers)
             elif not p or Path(p).exists():
                 self._add_page_item(p)
             else:
-                missing += 1
+                lost.append(f'page {n}: {Path(p).name}')
+                self._add_page_item(None)        # keep the page, so later pages stay where they were
         self._pages_changed()
         self._reset_undo()            # a newly opened project starts a fresh history
-        return missing
+        self._lost_pictures = lost
+        return len(lost)
+
+    def _tell_lost_pictures(self):
+        """Say which pictures were not found, instead of dropping them quietly."""
+        lost = getattr(self, '_lost_pictures', [])
+        if lost:
+            box = QMessageBox(QMessageBox.Icon.Warning, APP_NAME,
+                'These pictures could not be found, so their pages are blank now:\n\n'
+                + '\n'.join(lost[:12]) + ('\n...' if len(lost) > 12 else '') +
+                '\n\nThey were probably moved or deleted. Put them back on the pages with '
+                '"Pictures and text on these pages...". From now on MotionCraft keeps its own copy '
+                'of every picture you place, so this will not happen again.', parent=self)
+            box.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+            box.open()                         # does not hold up the app (or a test) waiting for a click
+            self._lost_pictures = []
 
     # ------------------------------------------------------------- settings
     def _values(self):
@@ -2248,6 +2270,7 @@ class Studio(QMainWindow):
         except ValueError:
             v = {}
         self._apply_state(v)
+        QTimer.singleShot(0, self._tell_lost_pictures)       # once the window is up
 
     def _new_leather_book(self):
         """Configure this session for the calibrated leather book.
@@ -2325,7 +2348,8 @@ class Studio(QMainWindow):
         except (OSError, ValueError) as exc:
             QMessageBox.warning(self, APP_NAME, f'Could not open that project: {exc}')
             return
-        self.status.setText(f'Opened {Path(path).name}' + (f' — {missing} image(s) not found and skipped.' if missing else ''))
+        self.status.setText(f'Opened {Path(path).name}' + (f' — {missing} picture(s) not found.' if missing else ''))
+        self._tell_lost_pictures()
 
     def closeEvent(self, event):
         self._save_settings()
@@ -2596,7 +2620,9 @@ class Studio(QMainWindow):
         self._timeline_changed()
         self._update_summary()
 
-    def _add_close(self, riffle):
+    def _add_close(self, how):
+        """how: 'riffle' (pages back, then the cover), 'follow' (the cover right after the pages,
+        at their speed) or 'as_is' (close at the page it is at)."""
         fps = self._values()['fps']
 
         def make(before, tl, at):
@@ -2604,7 +2630,9 @@ class Studio(QMainWindow):
             if tl.opening(end) < 0.5 and any(c.kind in ('open', 'close') for c in before):
                 return 'The book is already closed there. Add "Open the book" first.'
             n = int(round(sum(tl.progress(end, k) for k in range(tl.turns))))
-            if riffle and n:      # one block: the pages flip back, then the cover shuts
+            if how == 'follow' and n:     # one block: the pages flip back and the cover follows
+                return [Clip('close', at, riffle_frames(n + 1, fps), riffle=True, cover_follows=True)]
+            if how == 'riffle' and n:     # one block: the pages flip back, then the cover shuts
                 d = riffle_frames(n, fps) + round(0.15 * fps) + round(1.0 * fps)
                 return [Clip('close', at, d, riffle=True)]
             return [Clip('close', at, round(1.0 * fps))]
@@ -2628,6 +2656,11 @@ class Studio(QMainWindow):
         self.status.setText('Added opening the book. Press Play to watch it.')
 
     def _timeline_changed(self):
+        clips, added = open_before_turns(self.timeline_panel.editor.clips(), self._values()['fps'])
+        if added:                              # a turn after "Close": the book opens first
+            self.timeline_panel.set_clips(clips)
+            self.status.setText('Added "Open the book" before the page turn after closing: a page '
+                                'can only turn when the book is open. Change it in the list if you like.')
         self._timeline_hand_edited = True
         self.edited_clips = [clip_to_dict(c) for c in self.timeline_panel.editor.clips()]
         self._note_change()                    # one Ctrl+Z step once typing settles
