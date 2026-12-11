@@ -1,4 +1,4 @@
-"""The video's steps (close, open at a page...) are saved with the project and come back."""
+"""The video's steps (an extra open, close, open at a page...) are saved with the project and come back."""
 import os
 import sys
 import tempfile
@@ -18,15 +18,18 @@ import app  # noqa: E402
 def test_steps_made_by_hand_come_back_with_the_project():
     QApplication.instance() or QApplication(sys.argv)
     w = app.Studio()
-    w._add_close('as_is')
+    from clips import Clip
+    w.timeline_panel.set_clips([Clip('open', 0, 30), Clip('turn', 40, 50), Clip('close', 100, 30),
+                                Clip('open', 140, 30, page=6)])
+    w._timeline_changed()                                   # the steps made by hand
     kinds = [c.kind for c in w.timeline_panel.editor.clips()]
-    assert 'close' in kinds
+    assert kinds == ['open', 'turn', 'close', 'open']
     saved = w._state()
     assert saved['timeline_by_hand'] and saved['clip_list']
 
     old = dict(saved, timeline_by_hand=False, clip_list=None)   # an older project: rebuilt steps
     w._apply_state(old)
-    assert 'close' not in [c.kind for c in w.timeline_panel.editor.clips()]
+    assert not any(c.params.get('page') for c in w.timeline_panel.editor.clips())
 
     w._apply_state(saved)
     assert [c.kind for c in w.timeline_panel.editor.clips()] == kinds

@@ -31,6 +31,7 @@ import encode
 import paths
 import picture_finder
 import picture_store
+import project_files
 import templates
 import updater
 
@@ -1799,6 +1800,7 @@ class Studio(QMainWindow):
             del self._undo[:-100]
             self._redo = []
             self._undo_last = snap
+            self._save_settings()              # kept for the next start right away
 
     def _restore_state(self, snap):
         values, pages, timeline = snap
@@ -1834,6 +1836,7 @@ class Studio(QMainWindow):
             self._restoring = False
         self._undo_timer.stop()
         self._undo_last = self._snapshot()
+        self._save_settings()                  # an undo is kept for the next start too
 
     def _undo_pages(self):
         if not hasattr(self, '_undo_widgets'):
@@ -2338,16 +2341,57 @@ class Studio(QMainWindow):
         self._schedule_live()
 
     def _save_settings(self):
-        self.settings.setValue('state', json.dumps(self._state()))
-        self.settings.setValue('book', self._book().get('folder') or '')
+        """Save the work (pages, steps, settings) for the next start. Runs a moment after every
+        change, not only on closing (owner report 2026-12-11: found pictures were asked for
+        again at the next start). Kept twice: in the app's settings and as a normal file in
+        Documents\\MotionCraft Projects. A failure is written to logs\\app.log and shown."""
+        try:
+            state = self._state()
+        except Exception as exc:
+            self._save_failed('reading the work', exc)
+            return
+        try:
+            self.settings.setValue('state', json.dumps(state))
+            self.settings.setValue('book', self._book().get('folder') or '')
+            self.settings.sync()
+        except Exception as exc:
+            self._save_failed("saving to the app's settings", exc)
+        try:
+            project_files.write_autosave(state)
+        except Exception as exc:
+            self._save_failed('saving to the projects folder', exc)
+
+    def _save_failed(self, what, exc):
+        import traceback
+        try:
+            log = paths.user_dir() / 'logs' / 'app.log'
+            log.parent.mkdir(parents=True, exist_ok=True)
+            if log.exists() and log.stat().st_size > 1_000_000:          # keep the log small
+                log.unlink()
+            with log.open('a', encoding='utf-8') as f:
+                f.write(f'--- {datetime.now():%Y-%m-%d %H:%M:%S} {what} failed\n'
+                        + traceback.format_exc() + '\n')
+        except OSError:
+            pass
+        if hasattr(self, 'status'):
+            self.status.setText(f'Could not keep your work ({what}): {exc}')
+
+    def _projects_folder(self):
+        """Documents\\MotionCraft Projects; the home folder if Windows won't let us make it."""
+        try:
+            return str(project_files.projects_dir())
+        except OSError:
+            return str(Path.home())
 
     def _load_settings(self):
         self.output_dir = Path(self.settings.value('out_dir', str(Path.home() / 'Videos' / APP_NAME)))
         self.out_label.setText(str(self.output_dir))
-        try:
-            v = json.loads(self.settings.value('state', '{}'))
-        except ValueError:
-            v = {}
+        v = project_files.read_autosave()             # the work saved automatically last time
+        if v is None:
+            try:
+                v = json.loads(self.settings.value('state', '{}'))
+            except ValueError:
+                v = {}
         self._apply_state(v)
         QTimer.singleShot(0, self._tell_lost_pictures)       # once the window is up
 
@@ -2410,7 +2454,7 @@ class Studio(QMainWindow):
             '0 pages. Page art and timeline cleared. Press "Preview still" to see it.')
 
     def _save_project(self):
-        path, _ = QFileDialog.getSaveFileName(self, 'Save project', self.settings.value('proj_dir', ''),
+        path, _ = QFileDialog.getSaveFileName(self, 'Save project', self._projects_folder(),
                                               'MotionCraft project (*.hmproj)')
         if path:
             Path(path).write_text(json.dumps(self._state(), indent=2), encoding='utf-8')
@@ -2418,7 +2462,7 @@ class Studio(QMainWindow):
             self.status.setText(f'Project saved: {path}')
 
     def _open_project(self):
-        path, _ = QFileDialog.getOpenFileName(self, 'Open project', self.settings.value('proj_dir', ''),
+        path, _ = QFileDialog.getOpenFileName(self, 'Open project', self._projects_folder(),
                                               'MotionCraft project (*.hmproj)')
         if not path:
             return
