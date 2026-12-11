@@ -444,3 +444,36 @@ def test_the_two_open_pages_touch_at_the_gutter_with_no_gap_to_see_through():
             assert G.SHEET_T - 1e-4 <= gap <= 1.2 * G.SHEET_T, (sheets, book, turned, gap, G.SHEET_T)
     G.configure(10, 1.4318, pitch=0.0030, sheet_t=0.0024, board_t=0.028)
     G.set_opening(G.THETA_OPEN)
+
+
+def test_turned_pages_go_with_the_cover_when_the_book_closes():
+    """SPEC-001 item 4: close the book wherever you are. The turned pages lie on the front cover
+    at every angle (never under it), pages never cut into each other more than they already do
+    while the book opens (0.9 of a sheet at the seams), and the closed book is the same closed
+    book whichever page it was closed at."""
+    book = {'page_size_cm': [9.0, 10.5], 'paper_mm': 0.4, 'board_mm': 2.0}
+    G.configure(10, 10.5 / 9, **G.book_dims(book))
+    n = G.N_SHEETS
+    for turned in (1, 5, 9):
+        prog = [1.0] * turned + [0.0] * (n - turned)
+        for th in np.linspace(G.THETA_OPEN, 0.0, 16):
+            G.set_opening(th)
+            G.set_turned(prog)
+            cw = G.curve_weights(prog)
+            sh = [G.sheet_state(k, prog[k], cw[k])[::12][:, :, [0, 2]] for k in range(n)]
+            for k in range(n - 1):
+                d = min(np.min(np.linalg.norm(sh[k][i][:, None] - sh[k + 1][i][None], axis=2))
+                        for i in range(sh[k].shape[0]))
+                assert d >= 0.88 * G.SHEET_T, (turned, th, k, d / G.SHEET_T)
+            d_, nrm = G.rot(th, (1.0, 0.0)), G.rot(th, (0.0, -1.0))
+            rel = sh[0].reshape(-1, 2) - G.cover_pivot(th)
+            over = (rel @ d_) > 0.02
+            assert (rel @ nrm)[over].min() >= G.SHEET_T / 2 - 1e-4, (turned, th)
+        # closed: every page lies flat in the closed block, as if none had been turned
+        closed = [G.sheet_state(k, prog[k], 0.0)[12][-1, 2] for k in range(n)]
+        G.set_turned([0.0] * n)
+        plain = [G.sheet_state(k, 0.0, 0.0)[12][-1, 2] for k in range(n)]
+        assert np.allclose(closed, plain, atol=0.6 * G.PITCH), (turned, closed, plain)
+    G.configure(10, 1.4318, pitch=0.0030, sheet_t=0.0024, board_t=0.028)
+    G.set_opening(G.THETA_OPEN)
+    G.set_turned([0.0] * G.N_SHEETS)

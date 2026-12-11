@@ -124,6 +124,7 @@ LL = 0.30      # length of the gutter curve on the left
 
 
 OPEN_B = 1.0       # how far the spine has rolled open (0 = closed book, 1 = open)
+COVER_THETA = None  # the front cover's angle now (None = lying open); turned pages lie on it
 
 
 def spine_hump_height():
@@ -173,17 +174,18 @@ def open_seam(k, n=None):
     up, down = _hump_pieces(n)
     # The two pages you see touch at the crest (seams one sheet thickness apart), as in a real
     # book; with half a slot each side there was a dark slot between them down to the spine.
-    # Only when there is a page on both sides (not next to a cover); the pages under them keep
-    # their places.
+    # Only when there is a page on both sides (not next to a cover) and the book lies open; the
+    # pages under them keep their places.
     touch = 0.55 * SHEET_T
+    pull = OPEN_B ** 4          # while the spine rolls (closing or opening) they need their room
     if k + 0.5 < n:                                    # turned: on the rising piece, last one at the top
         frac = (k + 0.5) / max(n, 1e-6)
         if k == n - 1 and n < N_SHEETS:
-            frac = max(frac, 1.0 - touch / _arclen(up))
+            frac += (max(frac, 1.0 - touch / _arclen(up)) - frac) * pull
         return _along(up, frac)
     frac = (k + 0.5 - n) / max(N_SHEETS - n, 1e-6)
     if k == n and n > 0:
-        frac = min(frac, touch / _arclen(down))
+        frac += (min(frac, touch / _arclen(down)) - frac) * pull
     return _along(down, frac)
 
 
@@ -220,8 +222,25 @@ UP_LEFT = np.array([0.5, 0.866])     # each turned page binds just above the one
 
 def binding_left(layer):
     """Seam of the sheet that landed on the left as `layer` (0 = first turned): the same seam -
-    a page turns about its own seam."""
-    return binding(N_SHEETS - 1 - layer)
+    a page turns about its own seam.
+    While the spine rolls (the book closing or opening with pages on the left), the turned pages'
+    seams swing over the spine's crest like a hinge, then settle into the closed spine: moved in
+    straight lines they slid through each other (on the hump the last page turned is sewn highest,
+    in the closed book the first one is)."""
+    j = N_SHEETS - 1 - layer
+    if OPEN_B <= 0.0 or OPEN_B >= 1.0:
+        return binding(j)
+    closed = closed_binding(j)
+    # swing over the crest like a hinge (a turn keeps the seams' spacing), then settle into the
+    # closed spine
+    crest = _hump_pieces(_LAYOUT)[0][-1]
+    phi = (1.0 - OPEN_B) * math.pi
+    c, s_ = math.cos(phi), math.sin(phi)
+    r = open_seam(layer) - crest
+    swung = crest + np.array([c * r[0] + s_ * r[1], -s_ * r[0] + c * r[1]])
+    w = 1.0 - OPEN_B
+    w = w * w * (3 - 2 * w)
+    return swung + (closed - swung) * w
 
 
 CURVE = 0.0        # page "pillow": 0 = flat pages; ~0.15 gentle, ~0.26 strong (radians at the spine)
@@ -262,7 +281,8 @@ def set_opening(theta):
     """Pages are pressed flat while the book is closed and relax into their curve as the cover
     lifts off them: flat at 0, fully curved once the cover is 45% open. (Checked: at every cover
     angle the curved pages stay below the cover.)"""
-    global OPEN_W, OPEN_B
+    global OPEN_W, OPEN_B, COVER_THETA
+    COVER_THETA = float(theta)
     f = min(1.0, max(0.0, (float(theta) / THETA_OPEN) / 0.45))
     OPEN_W = f * f * (3.0 - 2.0 * f)
     OPEN_B = _spine_roll(theta)
@@ -284,11 +304,14 @@ def right_rest_angle(j, s=S):
 
 
 def left_line(layer):
-    """Support line for a sheet landed on the left: (point, direction, normal)."""
-    d = rot(THETA_OPEN, (1.0, 0.0))            # along the open board, away from the spine
-    nrm = rot(THETA_OPEN, (0.0, -1.0))          # inner-face normal (points up, away from board)
-    off = (layer + 0.5) * PITCH + 0.0012
-    return J_OPEN + nrm * off, d, nrm
+    """Support line for a sheet landed on the left: (point, direction, normal). The turned pages
+    lie on the front cover wherever it is, so they go with it when the book closes (and rise with
+    it when it opens at a page). Open cover: flat on the table."""
+    th = THETA_OPEN if COVER_THETA is None else COVER_THETA
+    d = rot(th, (1.0, 0.0))                    # along the board, away from the spine
+    nrm = rot(th, (0.0, -1.0))                 # inner-face normal (away from the board, into the book)
+    off = (layer + 0.5) * PITCH + 0.0012 * min(1.0, th / THETA_OPEN)   # closed: no room to spare
+    return cover_pivot(th) + nrm * off, d, nrm
 
 
 def left_rest_angle(j, layer, s=S):
@@ -528,6 +551,8 @@ def configure(page_count=None, page_aspect=None, pitch=None, sheet_t=None, page_
     J_OPEN = np.array([XB - SPINE_GAP, TB])
     THETA_OPEN, BETA = _open_angle()
     BSTEP = (T - GUTTER_DIP - 0.004) / N_SHEETS
+    global COVER_THETA
+    COVER_THETA = None
 
 
 # ---- shared by the Blender render and the live preview -----------------------------------
@@ -572,7 +597,8 @@ def sheet_state(k, t, curve=1.0):
         if w <= 1e-9:
             continue
         key = (k, round(float(t), 5), round(float(curve), 5), n, round(OPEN_W, 6), round(OPEN_B, 6),
-               N_SHEETS, H, PITCH, SHEET_T, CURVE, LEAD, SIG, id(E), id(B), round(float(THETA_OPEN), 6))
+               N_SHEETS, H, PITCH, SHEET_T, CURVE, LEAD, SIG, id(E), id(B), round(float(THETA_OPEN), 6),
+               None if t <= 0.0 or COVER_THETA is None else round(COVER_THETA, 6))
         if key not in _STATES:
             if len(_STATES) > 3000:
                 _STATES.clear()
@@ -622,6 +648,8 @@ def turn_points():
         saved, OPEN_W = OPEN_W, 1.0
         saved_b, OPEN_B = OPEN_B, 1.0
         saved_l, _LAYOUT = _LAYOUT, 0.5
+        global COVER_THETA
+        saved_c, COVER_THETA = COVER_THETA, None
         pts = []
         for u in np.linspace(0.1, 0.9, 17):
             g = sheet_grid(N_SHEETS - 1, 'turn', 0, float(u), ny=2)
@@ -629,6 +657,7 @@ def turn_points():
             pts.append(g[:, cols].reshape(-1, 3))
         _TURN_PTS[key] = np.concatenate(pts)
         OPEN_W, OPEN_B, _LAYOUT = saved, saved_b, saved_l
+        COVER_THETA = saved_c
     return _TURN_PTS[key]
 
 
