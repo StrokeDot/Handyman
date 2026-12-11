@@ -68,3 +68,29 @@ def test_close_with_pages_back_is_one_block():
     assert [tl.progress(end, k) for k in range(3)] == [0.0, 0.0, 0.0] and tl.opening(end) == 0.0
     tl = ClipTimeline.from_clips(turns, 30)                  # the block deleted
     assert [tl.progress(200, k) for k in range(3)] == [1.0, 1.0, 1.0]
+
+
+def test_dragging_a_step_in_the_list_moves_it_in_time():
+    """Owner report 2026-12-11: Close dragged up to step 7 still played at the end."""
+    from timeline_edit import TimelineEditor
+    clips = [Clip('open', 0, 30)] + [Clip('turn', 40 + 60 * k, 50) for k in range(4)]
+    clips.append(Clip('close', clips[-1].start + 60, 90))
+    ed = TimelineEditor(clips)
+    n = len(clips)
+    order = list(range(3)) + [n - 1] + list(range(3, n - 1))   # close moved after turn 2
+    assert ed.reorder(order)
+    out = ed.clips()
+    assert [c.kind for c in out] == ['open', 'turn', 'turn', 'close', 'turn', 'turn']
+    starts = [c.start for c in out]
+    assert starts == sorted(starts)
+    assert all(b.start >= a.start + a.duration for a, b in zip(out, out[1:]))
+    assert [c.duration for c in out] == [30, 50, 50, 90, 50, 50]
+
+
+def test_changing_a_start_time_keeps_the_list_in_time_order():
+    from timeline_edit import TimelineEditor
+    ed = TimelineEditor([Clip('turn', 0, 30), Clip('turn', 40, 30), Clip('close', 80, 30)])
+    ed.select(2)
+    ed.trim(2, start=20)
+    assert [c.kind for c in ed.clips()] == ['turn', 'close', 'turn']
+    assert ed.selected == 1

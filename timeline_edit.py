@@ -69,9 +69,24 @@ class TimelineEditor:
         if sorted(order) != list(range(len(self._clips))):
             return False
         self._push()
+        # Each step keeps its length; the steps are laid out again in the new order with the same
+        # pauses between places in the list, so a step dragged up also happens earlier in the video.
+        by_time = sorted(self._clips, key=lambda c: c.start)
+        pauses = [0] + [max(0, b.start - (a.start + a.duration)) for a, b in zip(by_time, by_time[1:])]
+        t = by_time[0].start if by_time else 0
         self._clips = [self._clips[i] for i in order]
+        for c, pause in zip(self._clips, pauses):
+            t += pause
+            c.start = t
+            t += c.duration
         self.selected = None
         return True
+
+    def _keep_time_order(self, index):
+        """After a step's start changed, keep the list in time order; the step stays selected."""
+        c = self._clips[index]
+        self._clips.sort(key=lambda x: x.start)
+        self.selected = next(i for i, x in enumerate(self._clips) if x is c)
 
     def delete(self, index):
         if not (0 <= index < len(self._clips)):
@@ -119,6 +134,8 @@ class TimelineEditor:
             c.start = max(0, int(start))
         if duration is not None:
             c.duration = max(1, int(duration))
+        if start is not None:
+            self._keep_time_order(index)
         return True
 
     def set_smoothness(self, index, value):
