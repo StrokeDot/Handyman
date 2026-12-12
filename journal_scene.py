@@ -703,7 +703,9 @@ def job_scene(job):
     return sc
 
 
-def main():
+def main(recorder=None):
+    """Renders the job's frames; with a recorder (blend_export.py) each frame is handed to it
+    instead of being drawn. Returns the animation (scene.Scene)."""
     job_path = sys.argv[sys.argv.index('--') + 1]
     with open(job_path, encoding='utf-8') as fh:
         job = json.load(fh)
@@ -806,7 +808,9 @@ def main():
         cam_key = None if job['cam'].get('move', 'none') == 'none' else round(float(pose['camera_frac']), 6)
         key = (round(theta, 7), w_open, tuple(round(float(x), 7) for x in prog), cam_key,
                round(float(pose.get('cover_slide', 0.0)), 7), pose['book_motion'], hand_key, strap_key)
-        if key == last_key and last_path:
+        if recorder is not None:
+            recorder.frame(f)
+        elif key == last_key and last_path:
             shutil.copyfile(last_path, path)          # nothing moved: same picture, no render
         else:
             sc_b.frame_current = f
@@ -814,14 +818,17 @@ def main():
             bpy.ops.render.render(write_still=True)
             last_key, last_path = key, path
         log(f'PROGRESS {i + 1} {len(frames)}')
+    if recorder is not None:
+        return sc
     if chunk and int(chunk[0]) != 0:
         log('DONE')
-        return
+        return sc
     with open(os.path.join(out, 'sequence.json'), 'w', encoding='utf-8') as fh:
         json.dump(dict(width=job['width'], height=job['height'], fps=job['fps'], frames=total_frames,
                        turns=turns, seconds=round(total_frames / job['fps'], 3), alpha=True,
                        render_seconds=round(time.time() - started, 1)), fh, indent=2)
     log('DONE')
+    return sc
 
 
 if __name__ == '__main__':

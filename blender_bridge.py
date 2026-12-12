@@ -13,6 +13,7 @@ import templates
 SCENE_SCRIPT = paths.resource_dir() / 'book_scene.py'
 JOURNAL_SCRIPT = paths.resource_dir() / 'journal_scene.py'
 GLTF_SCRIPT = paths.resource_dir() / 'image_book_export.py'
+BLEND_SCRIPT = paths.resource_dir() / 'blend_export.py'
 HAND_BAKE_SCRIPT = paths.resource_dir() / 'hand_bake.py'
 NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
 
@@ -142,10 +143,26 @@ def make_job(settings, book, images, out_dir, frames=None, width=None, height=No
     )
 
 
+def opening_only(settings):
+    """The same settings with only the book's opening: no page turns, no hands. The opening is the
+    owner's own (length, smoothness, page it opens at); a book that starts open gets a plain one."""
+    fps = int(settings['fps'])
+    clip = next((c for c in settings.get('clip_list') or [] if c.get('kind') == 'open'), None)
+    clip = dict(clip or {'kind': 'open', 'smoothness': float(settings.get('smoothness', 1.0)),
+                         'duration': round((float(settings.get('open_seconds') or 0) or 1.5) * fps)})
+    clip['start'] = round(0.5 * fps)
+    return dict(settings, clip_list=[clip], recorded_clips=[], hand=False, start_closed=True, end_hold=1.0,
+                cam=dict(settings['cam'], move='none'))
+
+
 def scene_script(job_path):
-    """The Blender script for a job: the template decides which book engine draws it."""
+    """The Blender script for a job: the template decides which book engine draws it; a job with
+    `blend_path` is saved as a Blender file instead."""
     try:
-        engine = json.loads(Path(job_path).read_text(encoding='utf-8'))['book'].get('engine')
+        job = json.loads(Path(job_path).read_text(encoding='utf-8'))
+        engine = job['book'].get('engine')
+        if job.get('blend_path'):
+            return BLEND_SCRIPT
     except (OSError, ValueError, KeyError, AttributeError):
         engine = None
     return JOURNAL_SCRIPT if engine == 'journal' else SCENE_SCRIPT

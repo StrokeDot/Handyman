@@ -65,6 +65,7 @@ jobs:
           --add-data "hand_scene.py;."
           --add-data "hand_capture.py;."
           --add-data "hand_bake.py;."
+          --add-data "blend_export.py;."
           --add-data "clips.py;."
           --add-data "resources;resources"
           --add-data "assets;assets"

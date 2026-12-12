@@ -8,6 +8,7 @@ import json
 import shutil
 import subprocess
 import os
+import re
 import sys
 import threading
 import time
@@ -211,7 +212,8 @@ class RenderWorker(QThread):
         # Journal books can be rendered by several Blenders side by side, each doing one part of
         # the video: one draws on the graphics card while another prepares or saves its frame.
         part = self.job.get('frames')
-        n = self.workers if (self.job['book'].get('engine') == 'journal' and (not part or len(part) > 20)) else 1
+        n = self.workers if (self.job['book'].get('engine') == 'journal' and (not part or len(part) > 20)
+                             and not self.job.get('blend_path')) else 1
         jobs = []
         for k in range(n):
             job = dict(self.job, chunk=[k, n]) if n > 1 else self.job
@@ -966,6 +968,7 @@ class Studio(QMainWindow):
         row.addWidget(b)
         f.addRow('Save to', row)
         ev.addWidget(out)
+        ev.addWidget(self._build_blend_box())
         ev.addStretch(1)
         tabs.addTab(exp, 'Export')
 
@@ -2951,7 +2954,8 @@ class Studio(QMainWindow):
 
     # -------------------------------------------------------------- running
     def _busy(self, busy):
-        for w in (self.render_btn, self.still_btn, self.anim_btn, self.picture_btn, self.pic_btn2):
+        for w in (self.render_btn, self.still_btn, self.anim_btn, self.picture_btn, self.pic_btn2,
+                  *self.blend_btns):
             w.setEnabled(not busy)
         self.cancel_btn.setEnabled(busy)
 
@@ -2981,7 +2985,8 @@ class Studio(QMainWindow):
         self.progress.setMaximum(total)
         self.progress.setValue(done)
         left = per_frame * (total - done)
-        self.status.setText(f'Rendering frame {done} of {total}  ·  {per_frame:.2f} s per frame  ·  '
+        doing = 'Saving' if self._last_run[0].get('blend_path') else 'Rendering'
+        self.status.setText(f'{doing} frame {done} of {total}  ·  {per_frame:.2f} s per frame  ·  '
                             f'about {int(left // 60)} min {int(left % 60)} s left')
 
     def _on_failed(self, msg):
@@ -3303,6 +3308,62 @@ class Studio(QMainWindow):
             return
         self.last_output = self.output_dir
         self.status.setText(f'Picture saved: {target}')
+        self._open_output(self.output_dir)
+
+    def _build_blend_box(self):
+        box = QGroupBox('Blender file (to use the book somewhere else)')
+        f = QVBoxLayout(box)
+        tip = QLabel('A normal Blender file with the pictures inside, to open in Blender or give to an AI '
+                     'for another animation. Saved in the same folder as the videos.')
+        tip.setObjectName('hint')
+        tip.setWordWrap(True)
+        f.addWidget(tip)
+        self.blend_btns = []
+        for text, kind, hint in (
+                ('Save the book and its opening', 'design',
+                 'Your book design in its exact size, closed and then opening. No page turns, no hands.'),
+                ('Save the whole animation', 'animation',
+                 'Everything in the timeline: the opening, the page turns, the hands and the camera.')):
+            b = QPushButton(text)
+            b.setObjectName('accent')
+            b.setToolTip(hint)
+            b.clicked.connect(lambda _=False, k=kind: self._export_blend(k))
+            f.addWidget(b)
+            self.blend_btns.append(b)
+        return box
+
+    def _export_blend(self, kind):
+        """Owner request 2026-12-12: the book (design + opening), or the whole animation, as a .blend."""
+        if kind == 'animation' and self.pages.count() == 0:
+            QMessageBox.information(self, APP_NAME, 'Add at least one page image first (or a blank page).')
+            return
+        v = self._values()
+        if kind == 'design':
+            v = bb.opening_only(v)
+        name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', '', self._book().get('name') or '').strip(' .') or 'Book'
+        self._blend_name = (f'{name} - ' + ('book and opening' if kind == 'design' else 'whole animation')
+                            + datetime.now().strftime(' %Y-%m-%d_%H-%M-%S') + '.blend')
+        out = self._scratch('blend')
+        job = self._job(v, out)
+        job.update(blend_path=str(out / 'book.blend'), blend_kind=kind, blend_title=self._book().get('name') or '')
+        self._start(job, self._blend_done)
+
+    def _blend_done(self, folder):
+        self._busy(False)
+        made = Path(folder) / 'book.blend'
+        if not made.exists():
+            self.status.setText('The Blender file was not made (Blender saved nothing).')
+            return
+        target = self.output_dir / self._blend_name
+        try:
+            self.output_dir.mkdir(parents=True, exist_ok=True)
+            shutil.move(str(made), str(target))
+        except OSError as exc:
+            QMessageBox.warning(self, APP_NAME, f'The Blender file could not be saved in {self.output_dir}:\n{exc}\n\n'
+                                'Choose another folder with "Change..." next to "Save to" in the Export tab.')
+            return
+        self.last_output = self.output_dir
+        self.status.setText(f'Blender file saved: {target}')
         self._open_output(self.output_dir)
 
     def _render_done(self, folder):

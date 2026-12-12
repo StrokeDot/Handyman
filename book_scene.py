@@ -974,7 +974,9 @@ def place_book_motion(root, pose, base_position):
     root.location = Vector(offset) + root.rotation_euler.to_matrix() @ Vector((slide, 0., 0.))
 
 
-def main():
+def main(recorder=None):
+    """Renders the job's frames; with a recorder (blend_export.py) each frame is handed to it
+    instead of being drawn. Returns the animation (scene.Scene)."""
     job_path = sys.argv[sys.argv.index('--') + 1]
     with open(job_path, encoding='utf-8') as fh:
         job = json.load(fh)
@@ -1025,15 +1027,21 @@ def main():
                              cinematic=cinematic)
                 last_t[k] = t
         bpy.context.scene.frame_current = f
-        bpy.context.scene.render.filepath = os.path.join(out, f'frame_{i:06d}.png')
-        bpy.ops.render.render(write_still=True)
+        if recorder is not None:
+            recorder.frame(f)
+        else:
+            bpy.context.scene.render.filepath = os.path.join(out, f'frame_{i:06d}.png')
+            bpy.ops.render.render(write_still=True)
         log(f'PROGRESS {i + 1} {len(frames)}')
+    if recorder is not None:
+        return sc
 
     with open(os.path.join(out, 'sequence.json'), 'w', encoding='utf-8') as fh:
         json.dump(dict(width=job['width'], height=job['height'], fps=job['fps'], frames=len(frames),
                        turns=turns, seconds=round(len(frames) / job['fps'], 3), alpha=True,
                        render_seconds=round(time.time() - started, 1)), fh, indent=2)
     log('DONE')
+    return sc
 
 
 if __name__ == '__main__':
