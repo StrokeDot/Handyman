@@ -2,7 +2,6 @@ Written by: HENRY II · Date: 2026-12-17
 # HANDOFF-020
 Date: 2026-12-17 · Written by: HENRY II · Previous: HANDOFF-019
 
-(Reserved by new-handoff.ps1, being written. If this line is still here, that session did not finish.)
 
 ## What I did (exact files)
 - Book kind: "Book" is plain, "Journal" always has a strap (the checkbox is gone). templates.py `has_strap`, `_strap_image`; journal_dialog.py.

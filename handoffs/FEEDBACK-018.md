@@ -2,7 +2,6 @@ Written by: HENRY II · Date: 2026-12-17
 # FEEDBACK-018
 Date: 2026-12-17 · Written by: HENRY II · Previous: FEEDBACK-017
 
-(Reserved by new-handoff.ps1, being written. If this line is still here, that session did not finish.)
 
 1. **Goal**: A book and a journal in MotionCraft: the journal with a strap "that match the color of the book", as long as the game's.
 2. **Wishes**: See where each picture came from. Save project without questions. Blender's axis ball in the 3D view.
