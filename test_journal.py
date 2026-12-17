@@ -399,16 +399,47 @@ def test_render_scripts_use_no_undefined_names():
             assert not missing, f'{name}, {fn.name}(): names used but never set: {sorted(missing)}'
 
 
-def test_only_a_journal_can_have_a_strap():
+def test_a_journal_always_has_a_strap_and_a_book_never():
     book = templates.load(Path(__file__).parent / 'resources' / 'books' / 'leather-journal')
-    assert book['kind'] == 'journal' and not book['strap']
-    assert templates.for_scene(dict(book, strap=True))['strap'] is True
-    assert templates.for_scene(dict(book, kind='book', strap=True))['strap'] is False
-    G.configure(10, 1.4318, **G.book_dims({}))
-    _, _, tip0, _, _ = G.strap_points(0.0)
-    _, _, tip1, _, _ = G.strap_points(1.0)
-    assert tip0[0] < G.XB + G.WC and tip0[2] > 0.05          # fastened: lies over the closed front cover
-    assert tip1[0] > G.XB + G.WC and abs(tip1[2]) < 1e-6      # undone: flat on the table to the right
+    journal = templates.for_scene(dict(book, kind='journal'))
+    assert journal['strap'] is True and Path(journal['strap_image']).exists()
+    plain = templates.for_scene(dict(book, kind='book', strap=True))
+    assert plain['strap'] is False and plain['strap_image'] is None
+
+
+def test_the_strap_bends_but_never_stretches_or_cuts_into_the_book():
+    for dims in ({}, dict(page_size_cm=[9.0, 10.5], cover_size_cm=[9.63, 11.53], board_mm=2.0, paper_mm=0.4)):
+        G.configure(10, 1.1667 if dims else 1.4318, **G.book_dims(dims))
+        top = G.cover_pivot(0.0)[1] + G.TB
+        fore = G.XB + G.WC
+        length = None
+        for u in np.linspace(0, 1, 41):
+            for hang in (False, True):
+                s, x, z, _ = G._strap_fine(u, hang)
+                run = np.hypot(np.diff(x), np.diff(z)).sum()
+                length = length or run
+                assert abs(run - length) < 1e-6
+                over = x < fore
+                assert not over.any() or z[over].min() - G.STRAP_T / 2 > top          # over the cover, not in it
+                assert hang or z.min() >= G.STRAP_T / 2 - 1e-4                        # and not in the table
+        shut, _ = G.strap_mesh(0.0)
+        reach = (fore - shut[:, 0].min()) / G.WC
+        assert 0.6 < reach < 0.72                                                     # two thirds, as in the game
+        loose, _ = G.strap_mesh(1.0)
+        assert loose[:, 0].min() > fore
+        # by the time its end lifts off the cover it has left the keeper
+        assert G.strap_mesh(0.5)[0][:, 0].min() > G.XB + (G.KEEPER_AT * G.WC + G.KEEPER_W / 2) - 0.01
+        for (points, normals), rows in ((G.strap_mesh(0.3), G.STRAP_N), (G.keeper_mesh(), G.KEEPER_N)):
+            for a, b, c, _d in G.strip_faces(rows)[0]:
+                out = np.cross(points[b] - points[a], points[c] - points[a])
+                assert out @ normals[a] > -1e-9                                       # every face looks outwards
+
+
+def test_the_strap_is_undone_before_the_cover_opens():
+    for start in (1, 10, 48, 200):
+        u = [G.strap_u_at(f, start, 60, True) for f in range(start + 2)]
+        assert u[0] == 0.0 and u[start] == 1.0 and u == sorted(u)
+    assert G.strap_u_at(0, 0, 60, False) == 1.0
 
 
 def test_the_hand_models_artist_is_credited_with_a_link():

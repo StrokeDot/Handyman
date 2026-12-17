@@ -3,11 +3,13 @@
 Each image must have the exact pixel size the template asks for, so a new cover always lands
 on the book the same way the original did. Wrong sizes are refused with the size needed.
 """
+import os
 import shutil
+import subprocess
 from pathlib import Path
 
-from PySide6.QtCore import QRectF, Qt
-from PySide6.QtGui import QColor, QImage, QPainter, QPen, QPixmap
+from PySide6.QtCore import QPointF, QRectF, Qt, QUrl
+from PySide6.QtGui import QColor, QDesktopServices, QImage, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFileDialog, QFormLayout,
                                QGridLayout, QGroupBox, QHBoxLayout, QLabel, QLineEdit, QMessageBox,
                                QPushButton, QScrollArea, QVBoxLayout, QWidget)
@@ -128,6 +130,26 @@ class ShapePreview(QWidget):
         else:
             p.fillRect(rect, QColor(fallback))
 
+    def _draw_strap(self, p, cover, s):
+        """The journal's strap and its keeper on the closed book, where the 3D book has them."""
+        import journal_geom as G
+        img = self.images['strap']
+        w, reach = G.STRAP_W * s, G.STRAP_REACH * cover.width()
+        x0, y = cover.right() - reach, cover.center().y() - G.STRAP_UP * cover.height()
+        path = QPainterPath(QPointF(x0 + G.STRAP_CUT * w, y - w / 2))
+        for q in (QPointF(cover.right() + 2, y - w / 2), QPointF(cover.right() + 2, y + w / 2), QPointF(x0, y + w / 2)):
+            path.lineTo(q)
+        path.closeSubpath()
+        p.fillPath(path.translated(1.5, 2.5), QColor(0, 0, 0, 110))
+        p.save()
+        p.setClipPath(path)
+        p.drawImage(QRectF(x0, y - w / 2, reach + 2, w), img)
+        p.restore()
+        kw, kh = G.KEEPER_W * s, w * 1.35
+        keeper = QRectF(cover.x() + G.KEEPER_AT * cover.width() - kw / 2, y - kh / 2, kw, kh)
+        p.fillRect(keeper.translated(1.5, 2), QColor(0, 0, 0, 120))
+        p.drawImage(keeper, img, QRectF(0, 0, img.height() * kw / kh, img.height()))
+
     def paintEvent(self, _):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
@@ -151,6 +173,8 @@ class ShapePreview(QWidget):
             return QRectF(x, rect.center().y() - ph / 2, s, ph)
         closed = board(0, nw, nh)                         # closed book (spine on its left)
         self._draw(p, 'front_exterior_image', closed, '#5a3018')
+        if self.images.get('strap') is not None:
+            self._draw_strap(p, closed, s)
         xl, xr = cw + gap, cw + gap + cw + mid            # open book: spine in the middle
         left, right = board(xl, nw, nh, True), board(xr, nw, nh)
         self._draw(p, 'front_interior_image', left, '#5a3018')
@@ -190,6 +214,15 @@ def bundled_original(field):
     return p if p and p.exists() else None
 
 
+def show_in_folder(path):
+    """Windows' file window on the file's folder, with the file selected."""
+    path = str(Path(path).resolve())
+    if os.name == 'nt':
+        subprocess.Popen(f'explorer /select,"{path}"')      # (a Windows file name cannot hold a quote)
+    else:
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(Path(path).parent)))
+
+
 class JournalDialog(QDialog):
     def __init__(self, book, parent=None, preview=None):
         super().__init__(parent)
@@ -199,6 +232,7 @@ class JournalDialog(QDialog):
         self.setMinimumWidth(900)
         self.book = dict(book)
         self.new_images = {}            # field -> source path chosen in this dialog
+        self.sources = dict(book.get('image_sources') or {})     # field -> the file it was chosen from
         self._thumbs, self._names = {}, {}
         lay = QVBoxLayout(self)
 
@@ -224,22 +258,13 @@ class JournalDialog(QDialog):
         self.kind.addItem('Book', 'book')
         self.kind.addItem('Journal (a diary)', 'journal')
         self.kind.setCurrentIndex(max(0, self.kind.findData(book.get('kind') or 'book')))
-        self.kind.setToolTip('A journal is a diary-style book; only a journal can have a strap')
+        self.kind.setToolTip('A book is plain. A journal is a diary with a leather strap round it.')
         f.addRow('Book kind', self.kind)
-        self.strap = QCheckBox('Leather strap round the fore-edge')
-        self.strap.setToolTip('A strap from the back cover round the front, like Arthur Morgan\'s journal.\n'
-                              'When the book starts closed it is undone first (by the hand, if it is shown).\n'
-                              'Made from the cover\'s leather. Shown in the rendered video.')
-        self.strap.setChecked(bool(book.get('strap')))
-        f.addRow('', self.strap)
-
-        def _kind_changed(*_):
-            journal = self.kind.currentData() == 'journal'
-            self.strap.setEnabled(journal)
-            if not journal:
-                self.strap.setChecked(False)
-        self.kind.currentIndexChanged.connect(_kind_changed)
-        _kind_changed()
+        self.kind_note = QLabel()
+        self.kind_note.setObjectName('hint')
+        self.kind_note.setWordWrap(True)
+        f.addRow('', self.kind_note)
+        self.kind.currentIndexChanged.connect(lambda *_: self._size_changed())
         self.page_label = QLabel()
         if required_size(book, 'page'):
             f.addRow('Page images you add', self.page_label)
@@ -352,6 +377,10 @@ class JournalDialog(QDialog):
             restore.setToolTip('Put back the image the Leather Journal shipped with')
             restore.clicked.connect(lambda _=False, fl=field: self._restore(fl))
             restore.setEnabled(bundled_original(field) is not None)
+            source = QPushButton('Source')
+            source.setToolTip('Show the file this picture was chosen from, in its folder')
+            source.clicked.connect(lambda _=False, fl=field, cp=caption: self._show_source(fl, cp))
+            grid.addWidget(source, r, 6)
             grid.addWidget(thumb, r, 0)
             grid.addWidget(title, r, 1)
             grid.addWidget(size, r, 2)
@@ -460,8 +489,23 @@ class JournalDialog(QDialog):
         else:
             self.shape_note.setText('Change the width or height to make the book taller, shorter, wider or '
                                     'narrower. The preview shows the result before anything is saved.')
+        journal = self.kind.currentData() == 'journal'
+        self.kind_note.setText('With a leather strap, made from your cover. It is undone before the book opens.'
+                               if journal else 'A plain book, without a strap.')
         images = {field: self._qimage(self.current_path(field)) for field, *_ in SLOTS}
+        images['strap'] = self._strap_picture() if journal else None
         self.preview.set_state(images, self.orig_shape(), self.new_shape(), RESHAPE[self.reshape.currentText()])
+
+    def _strap_picture(self):
+        """The strap's leather as it will be cut from the covers now chosen."""
+        b = dict(self.book, kind='journal')
+        for field in ('front_exterior_image', 'back_exterior_image'):
+            b[field] = str(self.current_path(field) or '')
+        cache = self.__dict__.setdefault('_straps', {})
+        key = (b['front_exterior_image'], b['back_exterior_image'], str(b.get('cover_size_cm')), str(b.get('page_size_cm')))
+        if key not in cache:
+            cache[key] = templates._strap_image(b)
+        return self._qimage(cache[key])
 
     def _qimage(self, path):
         """A small copy of the image for the 2D preview (full-size images made it lag)."""
@@ -534,17 +578,20 @@ class JournalDialog(QDialog):
             thumb.setPixmap(pix.scaled(THUMB, THUMB, Qt.AspectRatioMode.KeepAspectRatio,
                                        Qt.TransformationMode.SmoothTransformation))
         mark = '  (new)' if field in self.new_images else ''
-        self._names[field].setText((p.name if p else '(none)') + mark)
+        src = self.sources.get(field)
+        self._names[field].setText((Path(src).name if src else p.name if p else '(none)') + mark)
+        self._names[field].setToolTip(f'Chosen from {src}' if src else '')
         if hasattr(self, 'preview'):
             self._size_changed()
 
     def _choose(self, field, caption):
         need = required_size(self.book, field)
         hint = f' — must be {need[0]} × {need[1]} px' if need else ''
-        path, _ = QFileDialog.getOpenFileName(self, f'{caption}{hint}', '',
+        path, _ = QFileDialog.getOpenFileName(self, f'{caption}{hint}', self._start_folder(field),
                                               'Images (*.png *.jpg *.jpeg *.webp)')
         if not path:
             return
+        source = str(Path(path))
         problem = check_size(self.book, field, path)
         if problem:
             if QImage(path).isNull() or not need:
@@ -561,13 +608,41 @@ class JournalDialog(QDialog):
                 return
             path = fit.result_path
         self.new_images[field] = path
+        self.sources[field] = source
         self._show(field)
 
     def _restore(self, field):
         p = bundled_original(field)
         if p:
             self.new_images[field] = str(p)
+            self.sources.pop(field, None)
             self._show(field)
+
+    def _start_folder(self, field):
+        """Choosing starts where this picture came from, else where another one of this book did."""
+        for src in [self.sources.get(field)] + list(self.sources.values()):
+            if src and Path(src).parent.is_dir():
+                return str(Path(src).parent)
+        return ''
+
+    def _show_source(self, field, caption):
+        """Open the folder of the file a picture was chosen from, with the file selected."""
+        src = self.sources.get(field)
+        if src and Path(src).exists():
+            show_in_folder(src)
+            return
+        own = self.current_path(field)
+        if src:
+            text = f'It was chosen from\n{src}\n\nbut that file is not there any more (moved, renamed or deleted).'
+        else:
+            text = ('MotionCraft has no note of where this picture came from. It notes it from now on, every '
+                    'time you press "Choose…".')
+        if not own or not own.exists():
+            QMessageBox.information(self, caption, text)
+            return
+        if QMessageBox.question(self, caption, f'{text}\n\nThe book has its own copy. Show that one?') == \
+                QMessageBox.StandardButton.Yes:
+            show_in_folder(own)
 
     def _save_guides(self):
         folder = QFileDialog.getExistingDirectory(self, 'Save size guides to')
@@ -593,5 +668,5 @@ class JournalDialog(QDialog):
         b['paper_mm'] = None if abs(self.paper_mm.value() - 0.45) < 1e-6 else round(self.paper_mm.value(), 3)
         b['edge_mode'] = self.edge_mode.currentData()
         b['kind'] = self.kind.currentData()
-        b['strap'] = bool(self.strap.isChecked()) and b['kind'] == 'journal'
+        b['image_sources'] = {k: v for k, v in self.sources.items() if v} or None
         return b

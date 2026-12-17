@@ -68,6 +68,8 @@ class JournalPreview:
         import templates
         self.corner = cover_shape.corner_radius(templates._texture_path(book, book.get('front_exterior_image')))
         self.edge_rgb = templates._edge_rgb(book)          # board edges in the cover's colour (or None)
+        self.has_strap = templates.has_strap(book)
+        self.strap_u, self.strap_hangs = 0.0, False        # set by the live view before drawing
         # which winding faces outwards: the top face's first triangle against the sheet's up direction
         v = G.solid_from_grid(G.sheet_state(0, 0.0, 0.0))
         t = self.top[:3]
@@ -107,7 +109,14 @@ class JournalPreview:
         gl.glTranslatef(float(pv[0]), 0.0, float(pv[1]))
         gl.glRotatef(math.degrees(-theta), 0, 1, 0)
         self._board(0.0, tex.get('front_ext'), tex.get('front_in'), leather_rgb)
+        if self.has_strap:
+            if self.strap_u < 1.0:
+                self._strap_shadow()
+            self._strip('keeper', G.keeper_mesh, G.KEEPER_N, tex.get('strap'), leather_rgb)
         gl.glPopMatrix()
+        if self.has_strap:
+            u, hangs = round(self.strap_u, 4), self.strap_hangs
+            self._strip(('strap', u, hangs), lambda: G.strap_mesh(u, hangs), G.STRAP_N, tex.get('strap'), leather_rgb)
         self._spine(theta, tex.get('spine'), leather_rgb)
         edge = tuple(np.array(paper_rgb) * 0.78)
         prog = pose['sheet_progress']
@@ -118,6 +127,60 @@ class JournalPreview:
             front = tex.get(('page', 2 * k)) or tex.get('paper_odd')
             back = tex.get(('page', 2 * k + 1)) or tex.get('paper_even')
             self._sheet(k, ts[k], front, back, edge, cw[k])
+
+    def _strip(self, key, make, rows, tex, colour):
+        """The strap or its keeper (the same points the render uses)."""
+        key = (key, G.WC, G.HC, G.TB, G.PITCH, G.N_SHEETS)
+        hit = self._cache.get(key)
+        if hit is None:
+            quads, uv = G.strip_faces(rows)
+            v, n = make()
+            tris = np.array([t for a, b, c, d in quads for t in (a, b, c, a, c, d)], np.uint32)
+            hit = self._cache[key] = (v.astype(np.float32), n.astype(np.float32), uv.astype(np.float32), tris)
+        v, n, uv, tris = hit
+        if tex:
+            gl.glEnable(gl.GL_TEXTURE_2D)
+            gl.glBindTexture(gl.GL_TEXTURE_2D, tex)
+            gl.glColor3f(1, 1, 1)
+        else:
+            gl.glDisable(gl.GL_TEXTURE_2D)
+            gl.glColor3f(*colour)
+        for state in (gl.GL_VERTEX_ARRAY, gl.GL_NORMAL_ARRAY, gl.GL_TEXTURE_COORD_ARRAY):
+            gl.glEnableClientState(state)
+        gl.glVertexPointer(3, gl.GL_FLOAT, 0, v)
+        gl.glNormalPointer(gl.GL_FLOAT, 0, n)
+        gl.glTexCoordPointer(2, gl.GL_FLOAT, 0, uv)
+        gl.glDrawElements(gl.GL_TRIANGLES, len(tris), gl.GL_UNSIGNED_INT, tris)
+        for state in (gl.GL_VERTEX_ARRAY, gl.GL_NORMAL_ARRAY, gl.GL_TEXTURE_COORD_ARRAY):
+            gl.glDisableClientState(state)
+        gl.glDisable(gl.GL_TEXTURE_2D)
+
+    def _strap_shadow(self):
+        """The strap's soft shadow on the front cover (the live view's lights cast none): it falls to
+        the lower right, away from the key light, and fades as the strap slides off."""
+        m, _n = G.strap_mesh(round(self.strap_u, 4), self.strap_hangs)
+        over = m[2 * G.STRAP_N:4 * G.STRAP_N, 2] < G.strap_dims()[2] + 0.03            # still on the cover
+        x = m[2 * G.STRAP_N:4 * G.STRAP_N, 0][over]
+        x0 = float(x.min()) - G.XB if len(x) else G.WC
+        if x0 >= G.WC - 0.02:
+            return
+        y, w = G.STRAP_UP * G.HC, G.STRAP_W / 2
+        gl.glDisable(gl.GL_LIGHTING)
+        gl.glDisable(gl.GL_TEXTURE_2D)
+        gl.glEnable(gl.GL_BLEND)
+        gl.glBlendFunc(gl.GL_SRC_ALPHA, gl.GL_ONE_MINUS_SRC_ALPHA)
+        gl.glDepthMask(gl.GL_FALSE)
+        gl.glColor4f(0.0, 0.0, 0.0, 0.11)
+        gl.glBegin(gl.GL_QUADS)
+        for k in range(5):
+            g, z = 0.004 + 0.006 * k, G.TB + 0.0006 + 0.0001 * k
+            for xx, yy in ((x0 + 0.006 - g, y - w - 0.008 - g), (G.WC, y - w - 0.008 - g),
+                           (G.WC, y + w - 0.008 + g), (x0 + 0.006 - g, y + w - 0.008 + g)):
+                gl.glVertex3f(xx, yy, z)
+        gl.glEnd()
+        gl.glDepthMask(gl.GL_TRUE)
+        gl.glDisable(gl.GL_BLEND)
+        gl.glEnable(gl.GL_LIGHTING)
 
     def _outline(self, x0):
         """Board outline: straight along the spine (x0), fore-edge corners rounded like the art."""

@@ -548,6 +548,10 @@ class LiveView(QOpenGLWidget):
             if not img.isNull():
                 tex[key] = self._upload(('j', key), img.scaled(2048, 2048, Qt.AspectRatioMode.KeepAspectRatio,
                                                                Qt.TransformationMode.SmoothTransformation))
+        import templates
+        strap = QImage(templates._strap_image(book) or '')
+        if not strap.isNull():
+            tex['strap'] = self._upload(('j', 'strap'), strap)
         papers = {}
         for key in ('paper_odd', 'paper_even'):
             p = _resolve_texture(book, f'{key}_image') or _resolve_texture(book, 'paper_image')
@@ -849,6 +853,20 @@ class LiveView(QOpenGLWidget):
         view[:3, 3] = -view[:3, :3] @ cam
         gl.glLoadMatrixd(view.T.ravel())
 
+    def _strap_now(self, pose):
+        """(how far the journal's strap is undone, does it hang down), as in the render."""
+        v = self.values or {}
+        hangs = self.scene.opening_style == 'cinematic' or bool(
+            v.get('hand') and v.get('hand_left', True) and v.get('hand_left_style') == 'under')
+        if self.manual or self._drag_base is not None:       # opened or closed with the mouse
+            return (0.0 if pose['cover_progress'] < 1e-6 else 1.0), hangs
+        if getattr(self, '_strap_for', None) is not self.scene:
+            sc = self.scene
+            self._strap_closed = sc.evaluate(0)['cover_progress'] < 1.0 - 1e-6
+            self._strap_start = next((f for f in range(sc.frames) if sc.evaluate(f)['cover_progress'] > 1e-6), 0)
+            self._strap_for = sc
+        return journal_geom.strap_u_at(self.frame, self._strap_start, self.timeline.fps, self._strap_closed), hangs
+
     def _true_shape_view(self):
         """Straight down and flat (no perspective): the book's real proportions, whatever the
         camera. Only for checking the shape; the video still uses the camera."""
@@ -903,6 +921,8 @@ class LiveView(QOpenGLWidget):
         gl.glRotatef(float(rot[0]), 1, 0, 0)
         gl.glScalef(float(scale[0]), float(scale[1]), float(scale[2]))
         self._apply_book_motion(pose)
+        if self.journal.has_strap:
+            self.journal.strap_u, self.journal.strap_hangs = self._strap_now(pose)
         self.journal.draw(pose, self._journal_tex, _hex_rgb(self.book.get('leather_color')),
                           _hex_rgb(self.book.get('paper_color')))
         hands = getattr(self, 'hands', None)

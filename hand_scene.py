@@ -34,7 +34,7 @@ LEFT_SHOULDER_CM = (-3.0, -30.0, 30.0)   # the left shoulder (the reader sits a 
 REST_CM = (50.0, -5.0, 5.0)         # where the hand waits before the first turn and after the last (resting, front right)
 GRAB_UP = 0.42                      # catch the edge this far up from the bottom (share of page height)
 GRAB_IN = 0.012                     # ...and this far in from the fore-edge (share of page width)
-STRAP_GRAB_IN = 0.03                # the strap's tongue is pinched this far in from its tip
+STRAP_TIP_DEG = 30                  # the hand tips this far at most as it pulls the strap out
 STRAP_LET_GO = 0.65                 # ...and let go when it is this far undone (it falls open by itself)
 COVER_GRAB_IN, COVER_GRAB_DOWN = 0.03, 0.91   # the cover is caught near its bottom fore-edge corner
 GRIP_IN_DEG = 35.0                  # the fingers lie along the edge, turned this much in over the page
@@ -493,10 +493,13 @@ class Hand:
         return point, (R @ np.array((-1.0, 0, 0)), R @ np.array((0, 1.0, 0)), R @ np.array((0, 0, 1.0)))
 
     def strap_grip(self, u):
-        """(grab point, frame) at the tip of the journal strap's tongue, undone by u."""
-        _, _, tip, along, outer = G.strap_points(u)
-        # same handedness as a page's frame: front = along-the-edge x towards-inside
-        return tip - along * STRAP_GRAB_IN, (-along, np.array((0.0, -1.0, 0.0)), outer)
+        """(grab point, frame) where the fingers take the journal's strap, undone by u: between the
+        keeper and the fore-edge, from the right, as in the game."""
+        point, _along, _outer = G.strap_grip(u)
+        # the leather folds over between the fingers; the hand itself only tips a little with it
+        a = math.pi - min(G.strap_lift(u), math.radians(STRAP_TIP_DEG))
+        along, outer = np.array((math.cos(a), 0.0, math.sin(a))), np.array((math.sin(a), 0.0, -math.cos(a)))
+        return point, (along, np.array((0.0, 1.0, 0.0)), outer)      # as a page's frame
 
     # ---------------------------------------------------------------- how the hand holds things
     def grip_rotation(self, frame, deg, side=1):
@@ -869,7 +872,7 @@ def plan(hand, n_frames, fps, state_at, strap_u=None, held_up=False):
         ts, cw = state_at(f)[:2]
         if k == 'strap':
             point, frame = hand.strap_grip(strap_u[f])
-            return point, frame, G.strap_state(strap_u[f])[1]
+            return point, frame, G.strap_lift(strap_u[f])
         if k == 'cover':
             point, frame = hand.cover_at(thetas[f], along, up, z_share)
         else:

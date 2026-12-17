@@ -727,42 +727,160 @@ def camera(cam_settings, frac, aspect, real=None, cinematic=False, slide=True, s
 
 
 # ------------------------------------------------------------------ the journal's strap
-STRAP_W = 0.13            # width (page widths: about 2 cm on the Leather Journal)
+# One flexible strip of leather, as on Arthur Morgan's journal (measured in the game's pictures):
+# from the back cover round the fore-edge, under a small loop (the keeper) and about two thirds
+# of the way over the front cover. Its length never changes; only its bending does.
+STRAP_W = 0.14            # width (page widths)
 STRAP_T = 0.012           # leather thickness
-STRAP_TONGUE = 0.34       # how far it reaches in over the front cover (share of the cover's width)
+STRAP_REACH = 0.66        # how far it reaches in over the front cover (share of the cover's width)
+STRAP_UP = 0.063          # its middle above the cover's middle (share of the cover's height)
+STRAP_CUT = 0.28          # its end is cut at a slant: one corner this much shorter (strap widths)
+STRAP_N = 72              # points along it
+KEEPER_AT = 0.72          # the keeper's middle (share of the cover's width, from the spine)
+KEEPER_W = 0.06           # ...and its width
+STRAP_GRIP = 0.20         # where the fingers take it: between the keeper and the fore-edge (cover widths in)
+STRAP_SLID = 0.55         # undone by this much it has slid out of the keeper; then it falls open
+
+
+def _ease(x):
+    x = min(1.0, max(0.0, float(x)))
+    return x * x * (3 - 2 * x)
 
 
 def strap_dims():
-    """(anchor x, height of the part up the fore-edge, tongue length): the strap is fixed at the
-    back cover's fore-edge, goes up the edge of the closed book and lies in over the front cover."""
-    pv = cover_pivot(0.0)
-    top = pv[1] + TB + STRAP_T
-    return XB + WC + STRAP_T * 0.5, top, STRAP_TONGUE * WC
+    """(x where it starts, z where it starts, z over the closed cover, length over the cover)."""
+    top = cover_pivot(0.0)[1] + TB + STRAP_T / 2 + 0.0015
+    return XB + WC + STRAP_T / 2 + 0.002, STRAP_T / 2 + 0.001, float(top), STRAP_REACH * WC
 
 
-def strap_state(u):
-    """Strap undone by u (0 = fastened round the closed book, 1 = open, lying on the table to the
-    right). Returns (hinge angle at the anchor, hinge angle at the fore-edge's top) in radians:
-    first the tongue lifts off the cover, then the whole strap folds out and down."""
-    u = min(1.0, max(0.0, float(u)))
-    s = lambda x: x * x * (3 - 2 * x)  # noqa: E731
-    a2 = 0.5 * math.pi * s(min(1.0, u / 0.6))
-    a1 = 0.5 * math.pi * s(max(0.0, (u - 0.3) / 0.7))
-    return a1, a2
+def _strap_fine(u, hang=False, n=1600):
+    """(arc length, x, z, heading) finely along the strap's middle, undone by u (0 = fastened,
+    1 = open). First it slides out of the keeper and bows out past the fore-edge, then its end
+    lifts off the cover and falls over to the right: flat on the table, or hanging down (hang)
+    when the book is held up."""
+    ax, z0, top, L = strap_dims()
+    h = top - z0
+    total = h + L
+    s = np.linspace(0.0, total, n)
+    slide = (L - (1 - KEEPER_AT) * WC + KEEPER_W / 2 + 0.03) * _ease(u / STRAP_SLID)
+    loop = h + slide                                    # the part that bows out, from z0 up to the cover
+    half = math.pi * h / 2
+    if loop <= half:                                    # a shallow bow: an arc over the height h
+        lo, hi = 0.0, math.pi / 2
+        for _ in range(40):
+            a = (lo + hi) / 2
+            if math.sin(a) * loop > h * a:              # too much leather for this arc: bow more
+                lo = a
+            else:
+                hi = a
+        a = (lo + hi) / 2
+        head = np.where(s < loop, (math.pi / 2 - a) + 2 * a * s / loop, math.pi)
+    else:                                               # out, round and back
+        head = math.pi * np.clip((s - (loop - half) / 2) / half, 0.0, 1.0)
+    fall = _ease((u - 0.5) / 0.5)
+    if fall > 0:
+        rest = np.zeros(n)
+        if hang:
+            t = np.clip(s / 0.45, 0.0, 1.0)
+            rest = -math.radians(72) * t * t * (3 - 2 * t)
+        head = head * (1 - fall) + rest * fall
+    mid = (head[1:] + head[:-1]) / 2
+    ds = s[1] - s[0]
+    x = ax + np.concatenate([[0.0], np.cumsum(np.cos(mid))]) * ds
+    z = z0 + np.concatenate([[0.0], np.cumsum(np.sin(mid))]) * ds
+    return s, x, z, head
 
 
-def strap_points(u):
-    """World (book) points of the strap at undone u: anchor, fore-edge corner hinge, tongue tip,
-    and the tongue's frame (along the tongue from hinge to tip, across = +y, its outer face)."""
-    ax, h, L = strap_dims()
-    a1, a2 = strap_state(u)
+def strap_grip(u, hang=False):
+    """Where the fingers hold it: (point, direction from the back cover to its end, outer face)."""
+    s, x, z, head = _strap_fine(u, hang)
+    at = strap_dims()[2] - strap_dims()[1] + STRAP_GRIP * WC
+    p = np.array((np.interp(at, s, x), STRAP_UP * HC, np.interp(at, s, z)))
+    a = float(np.interp(at, s, head))
+    return p, np.array((math.cos(a), 0.0, math.sin(a))), np.array((math.sin(a), 0.0, -math.cos(a)))
 
-    def roty(v, a):
-        c, s_ = math.cos(a), math.sin(a)
-        return np.array((c * v[0] + s_ * v[2], v[1], -s_ * v[0] + c * v[2]))
-    anchor = np.array((ax, 0.0, 0.0))
-    hinge = anchor + roty(np.array((0.0, 0.0, h)), a1)
-    along = roty(roty(np.array((-1.0, 0.0, 0.0)), a2), a1)       # hinge -> tip
-    tip = hinge + along * L
-    outer = roty(roty(np.array((0.0, 0.0, 1.0)), a2), a1)        # the tongue's outer face
-    return anchor, hinge, tip, along, outer
+
+def strap_lift(u):
+    """How far the held part has turned up from the cover (radians)."""
+    s, _x, _z, head = _strap_fine(u)
+    at = strap_dims()[2] - strap_dims()[1] + STRAP_GRIP * WC
+    return min(math.pi, max(0.0, math.pi - float(np.interp(at, s, head))))
+
+
+def _strip(rows_lo, rows_hi, n_out, t, side=(0.0, 1.0, 0.0)):
+    """A solid strip from its middle line's two long edges (N x 3 each), its outward normals and
+    its thickness: (points, normals). Every face has its own points, so its edges stay crisp."""
+    o, n = n_out * t / 2, len(rows_lo)
+    side = np.tile(side, (n, 1))                                 # from the lo edge to the hi edge
+    pts = [rows_lo + o, rows_hi + o, rows_lo - o, rows_hi - o,               # outer face, inner face
+           rows_lo - o, rows_lo + o, rows_hi + o, rows_hi - o]               # the two long edges
+    nrm = [n_out, n_out, -n_out, -n_out, -side, -side, side, side]
+    ends = []
+    for k, sign in ((0, -1.0), (n - 1, 1.0)):
+        ends += [pts[0][k], pts[1][k], pts[3][k], pts[2][k]]
+        other = 1 if k == 0 else n - 2
+        d = rows_lo[k] - rows_lo[other]
+        nrm.append(np.tile(d / (np.linalg.norm(d) + 1e-12), (4, 1)))
+    return np.concatenate(pts + [np.array(ends)]), np.concatenate(nrm)
+
+
+def strip_faces(n):
+    """(quads, texture coordinates per point) of a _strip with n rows; s runs along it, t across."""
+    quads = []
+    for k in range(n - 1):
+        quads += [(k, k + 1, n + k + 1, n + k), (3 * n + k, 3 * n + k + 1, 2 * n + k + 1, 2 * n + k),
+                  (4 * n + k, 4 * n + k + 1, 5 * n + k + 1, 5 * n + k),
+                  (6 * n + k, 6 * n + k + 1, 7 * n + k + 1, 7 * n + k)]
+    e = 8 * n
+    quads += [(e, e + 1, e + 2, e + 3), (e + 7, e + 6, e + 5, e + 4)]
+    s = np.linspace(0, 1, n)
+    t = (0.0, 1.0, 0.0, 1.0, 0.0, 0.02, 0.98, 1.0)
+    uv = [np.c_[s, np.full(n, v)] for v in t]
+    uv += [np.array([(v, w) for w in (0.0, 1.0, 1.0, 0.0)]) for v in (0.0, 1.0)]
+    return quads, np.concatenate(uv)
+
+
+def strap_mesh(u, hang=False):
+    """(points, normals) of the strap undone by u, in the book's space (STRAP_N rows)."""
+    s, x, z, head = _strap_fine(u, hang)
+    total = s[-1]
+    a = np.linspace(0.0, total, STRAP_N)
+    end = np.clip((a - (total - 2 * STRAP_W)) / (2 * STRAP_W), 0.0, 1.0)
+    b = a - STRAP_CUT * STRAP_W * end * end * (3 - 2 * end)          # the upper corner is cut shorter
+    y = STRAP_UP * HC
+    line = lambda q, yy: np.c_[np.interp(q, s, x), np.full(len(q), yy), np.interp(q, s, z)]  # noqa: E731
+    h = np.interp(a, s, head)
+    return _strip(line(b, y + STRAP_W / 2), line(a, y - STRAP_W / 2),
+                  np.c_[np.sin(h), np.zeros(len(h)), -np.cos(h)], STRAP_T, side=(0.0, -1.0, 0.0))
+
+
+KEEPER_N = 25
+
+
+def keeper_mesh():
+    """(points, normals) of the keeper, the loop on the front cover the strap goes through, in the
+    front board's own space (KEEPER_N rows across the strap)."""
+    w = STRAP_W / 2
+    gap = STRAP_T + 0.0015 + 0.003                                   # clear over the strap
+    t = 0.008
+    ys = np.array([-w - 0.036, -w - 0.016, -w - 0.006, -w + 0.004, 0.0, w - 0.004, w + 0.006, w + 0.016, w + 0.036])
+    zs = np.array([0.0, 0.0, 0.35 * gap, gap, gap + 0.002, gap, 0.35 * gap, 0.0, 0.0]) + t / 2
+    q = np.linspace(0, len(ys) - 1, KEEPER_N)
+    k = np.arange(len(ys))
+    yy, zz = np.interp(q, k, ys), np.interp(q, k, zs)
+    d = np.c_[np.gradient(yy), np.gradient(zz)]
+    d /= np.linalg.norm(d, axis=1, keepdims=True)
+    n_out = np.c_[np.zeros(KEEPER_N), -d[:, 1], d[:, 0]]
+    x, yc = KEEPER_AT * WC, STRAP_UP * HC
+    row = lambda xx: np.c_[np.full(KEEPER_N, xx), yc + yy, TB + zz]  # noqa: E731
+    return _strip(row(x + KEEPER_W / 2), row(x - KEEPER_W / 2), n_out, t, side=(-1.0, 0.0, 0.0))
+
+
+def strap_u_at(f, c_start, fps, starts_closed):
+    """How far the strap is undone at frame f (0 fastened .. 1 open): in the second before the cover
+    starts to open, or in whatever time there is when the video opens the book sooner."""
+    if not starts_closed:
+        return 1.0
+    end = c_start - min(round(0.45 * fps), int(0.3 * c_start))
+    begin = max(0, end - round(1.0 * fps))
+    return min(1.0, max(0.0, (f - begin) / max(1, end - begin)))

@@ -114,9 +114,7 @@ def main():
     bpy.context.scene.render.engine = 'CYCLES'
     root, _pivot, _sp, _core, obs, strap = JS.build(job)
     sc = JS.job_scene(job)
-    starts_closed = sc.evaluate(0)['cover_progress'] < 1.0 - 1e-6
-    c_start = next((f for f in range(sc.frames) if sc.evaluate(f)['cover_progress'] > 1e-6), 0)
-    strap_u = [JS.strap_u_at(f, c_start, job['fps'], starts_closed) for f in range(sc.frames)] if strap else None
+    strap_u = JS.strap_series(sc, job['fps']) if strap else None
     held_up = bool(job.get('hand_left', True)) and job.get('hand_left_style') == 'under'
     hand, hand_plan, left, left_plan = JS.make_hands(dict(job, hand=True), root, sc, len(obs), strap_u, held_up)
     data = {'frames': np.int32(sc.frames)}

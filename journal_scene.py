@@ -506,65 +506,45 @@ def build(job):
                   page_material(f'Page{2 * k + 2:03d}', paper_even, get(2 * k + 1)), m_edge):
             ob.data.materials.append(m)
         obs.append(ob)
-    strap = build_strap(root, m_leather) if book.get('strap') and job.get('opening_style') != 'cinematic' else None
+    strap = build_strap(root, pivot, book, m_leather, is_held_up(job)) if book.get('strap') else None
     return root, pivot, sp, core, obs, strap
 
 
-def _box(name, x0, x1, w, z0, z1, tip=0.0):
-    """A leather strip: x from x0 to x1, y across w, z from z0 to z1; the x0 end rounded when
-    tip > 0 (a half circle of radius tip)."""
-    if tip:
-        n = 8
-        outline = [(x1, -w / 2)]
-        cx = x0 + tip
-        for k in range(n + 1):
-            a = -math.pi / 2 - k * math.pi / n
-            outline.append((cx + tip * math.cos(a), tip * math.sin(a)))
-        outline.append((x1, w / 2))
-    else:
-        outline = [(x1, -w / 2), (x0, -w / 2), (x0, w / 2), (x1, w / 2)]
-    m = len(outline)
-    verts = [(x, y, z0) for x, y in outline] + [(x, y, z1) for x, y in outline]
-    faces = [tuple(range(m, 2 * m)), tuple(range(m - 1, -1, -1))]
-    faces += [(k, (k + 1) % m, m + (k + 1) % m, m + k) for k in range(m)]
+def _strip_object(name, points, rows, parent, material):
+    quads, uvs = G.strip_faces(rows)
     me = bpy.data.meshes.new(name)
-    me.from_pydata(verts, [], faces)
+    me.from_pydata([tuple(p) for p in points], [], quads)
+    me.polygons.foreach_set('use_smooth', [True] * len(quads))
+    uv = me.uv_layers.new(name='UVMap')
+    uv.data.foreach_set('uv', [float(c) for q in quads for v in q for c in uvs[v]])
     me.update()
-    return me
+    ob = new_object(name, me, parent)
+    ob.data.materials.append(material)
+    return ob
 
 
-def build_strap(root, material):
-    """The journal's leather strap: up the fore-edge from the back cover, and a tongue over the
-    front cover. Two hinges (at the back cover, at the fore-edge's top) undo it."""
-    ax, h, L = G.strap_dims()
-    w, t = G.STRAP_W, G.STRAP_T
-    e1 = bpy.data.objects.new('StrapHinge', None)
-    bpy.context.scene.collection.objects.link(e1)
-    e1.parent = root
-    e1.location = (ax, 0.0, 0.0)
-    e1.rotation_mode = 'XYZ'
-    up = new_object('StrapEdge', _box('StrapEdge', -t / 2, t / 2, w, 0.0, h), e1)
-    e2 = bpy.data.objects.new('StrapFold', None)
-    bpy.context.scene.collection.objects.link(e2)
-    e2.parent = e1
-    e2.location = (0.0, 0.0, h)
-    e2.rotation_mode = 'XYZ'
-    tongue = new_object('StrapTongue', _box('StrapTongue', -L, t / 2, w, -t, 0.0, tip=w / 2), e2)
-    for ob in (up, tongue):
-        ob.data.materials.append(material)
-        bevel(ob, width=0.003, segs=2)
-    return e1, e2
+def build_strap(root, pivot, book, leather, held_up):
+    """The journal's strap and its keeper, in the cover's own leather. (The strap's object remembers
+    whether the book is held up: then the open strap hangs down instead of lying on the table.)"""
+    pic = book.get('strap_image')
+    material = image_material('StrapLeather', pic, roughness=0.62, bump=0.35, spec=0.3) if pic and os.path.exists(pic) else leather
+    _strip_object('StrapKeeper', G.keeper_mesh()[0], G.KEEPER_N, pivot, material)
+    strap = _strip_object('Strap', G.strap_mesh(0.0)[0], G.STRAP_N, root, material)
+    strap['hangs'] = bool(held_up)
+    return strap
 
 
-def strap_u_at(f, c_start, fps, starts_closed):
-    """How far the strap is undone at frame f (0 fastened .. 1 open): it is undone in the second
-    before the cover starts to open (sooner if the video starts closer to the opening)."""
-    if not starts_closed:
-        return 1.0
-    end = c_start - round(0.45 * fps)
-    span = max(2, min(round(1.0 * fps), end))
-    begin = end - span
-    return min(1.0, max(0.0, (f - begin) / span))
+def strap_series(sc, fps):
+    """How far the strap is undone at every frame of the animation."""
+    closed = sc.evaluate(0)['cover_progress'] < 1.0 - 1e-6
+    start = next((f for f in range(sc.frames) if sc.evaluate(f)['cover_progress'] > 1e-6), 0)
+    return [G.strap_u_at(f, start, fps, closed) for f in range(sc.frames)]
+
+
+def is_held_up(job):
+    """The book is held up in the hand (no table under it)."""
+    return job.get('opening_style') == 'cinematic' or (
+        bool(job.get('hand')) and job.get('hand_left', True) and job.get('hand_left_style') == 'under')
 
 
 def sheet_coords(k, t, curve=1.0):
@@ -671,10 +651,17 @@ def make_hands(job, root, sc, n_sheets, strap_u, held_up):
     if held_up:
         hand.elbow_pole = hand_scene.RIGHT_ELBOW_POLE
     hand.set_look(job.get('hand_skin'), job.get('hand_sleeve'))
-    if job.get('hand_motion', 'rdr2') == 'rdr2' and not strap_u:
+    if job.get('hand_motion', 'rdr2') == 'rdr2':
         # Arthur Morgan's own motion, captured from the game (hand_capture.py)
         import hand_capture
         hand_plan = hand_capture.plan_rdr2(hand, sc.frames, job['fps'], state_at, strap_u, held_up)
+        if strap_u and strap_u[0] < 1.0:
+            # the capture has no strap: the hand undoes it by the planned motion, then goes on as captured
+            undo = hand_scene.plan(hand, sc.frames, job['fps'], state_at, strap_u, held_up)
+            a = next(f for f, su in enumerate(strap_u) if su >= hand_scene.STRAP_LET_GO)
+            b = max(a + 1, next((f for f in range(sc.frames) if state_at(f)[2] > 1e-3), sc.frames - 1))
+            hand_plan = [undo[f] if f <= a else hand_plan[f] if f >= b else
+                         hand_scene._blend(undo[f], hand_plan[f], (f - a) / (b - a)) for f in range(sc.frames)]
     else:
         hand_plan = hand_scene.plan(hand, sc.frames, job['fps'], state_at, strap_u, held_up)
     left = left_plan = None
@@ -719,8 +706,7 @@ def main(recorder=None):
     root, pivot, sp, core, obs, strap = build(job)
     setup_lights_world()
     cinematic = job.get('opening_style') == 'cinematic'
-    held_up = cinematic or (bool(job.get('hand')) and job.get('hand_left', True)
-                             and job.get('hand_left_style') == 'under')
+    held_up = is_held_up(job)
     if not held_up:                    # a book held up in the hand has no table under it
         add_shadow_catcher(root)
     cam_data = bpy.data.cameras.new('Camera')
@@ -733,9 +719,7 @@ def main(recorder=None):
 
     sc = job_scene(job)
     turns = layout_pages(len(job.get('images') or []))[0]   # (as written to sequence.json)
-    starts_closed = sc.evaluate(0)['cover_progress'] < 1.0 - 1e-6
-    c_start = next((f for f in range(sc.frames) if sc.evaluate(f)['cover_progress'] > 1e-6), 0)
-    strap_u = [strap_u_at(f, c_start, job['fps'], starts_closed) for f in range(sc.frames)] if strap else None
+    strap_u = strap_series(sc, job['fps']) if strap else None
     hand, hand_plan, left, left_plan = make_hands(job, root, sc, len(obs), strap_u, held_up)
     frames = job.get('frames') or list(range(sc.frames))
     total_frames = len(frames)
@@ -750,6 +734,7 @@ def main(recorder=None):
     last = [None] * len(obs)
     last_w = None
     last_key, last_path = None, None
+    last_su = None
     base_loc = tuple(root.location)
     if cinematic:
         parent_book_motion(root, base_loc)
@@ -791,9 +776,9 @@ def main(recorder=None):
         strap_key = None
         if strap is not None:
             su = strap_u[min(f, len(strap_u) - 1)]
-            a1, a2 = G.strap_state(su)
-            strap[0].rotation_euler = (0.0, a1, 0.0)
-            strap[1].rotation_euler = (0.0, a2, 0.0)
+            if su != last_su:
+                set_coords(strap.data, G.strap_mesh(su, held_up)[0])
+                last_su = su
             strap_key = round(su, 5)
         hand_key = None
         if hand_plan is not None:

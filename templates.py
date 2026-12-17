@@ -13,8 +13,7 @@ import paths
 DEFAULTS = {
     'name': 'Leather Journal',
     'leather_color': '#6b3a1e',
-    'kind': 'book',               # 'book' or 'journal' (a diary): only a journal can have a strap
-    'strap': False,               # journal only: a leather strap round the fore-edge, undone to open
+    'kind': 'book',               # 'book' (plain) or 'journal' (a diary, always with a leather strap)
     'back_cover_color': None,     # None = same as leather_color (swappable back cover)
     'inside_cover_color': None,   # None = paper-coloured endpaper (swappable inside cover)
     'leather_image': 'resources/templates/leather.png',   # bundled photo texture (relative to resources/)
@@ -32,6 +31,7 @@ DEFAULTS = {
     'paper_even_image': None,     # parchment for left-hand pages
     'joint_image': None,          # strip that covers the groove at the open cover's hinge
     'page_count': None,           # the template's own sheet count (None = app default)
+    'image_sources': None,        # {field: the file an image was chosen from}, to find it again
     'image_sizes': None,          # journal: {field: [w, h]} exact pixel size each image must have
     'paper_color': '#e0c99a',
     'paper_age': 0.55,          # blotches and yellowing, 0..1
@@ -269,6 +269,23 @@ def _board_corner(book):
     return cover_shape.corner_radius(_texture_path(book, book.get('front_exterior_image')))
 
 
+def has_strap(book):
+    """A journal always has its strap; a book never."""
+    return book.get('kind') == 'journal' and (book.get('engine') or 'classic') == 'journal'
+
+
+def _strap_image(book):
+    """The strap's leather, cut from this book's own covers (None for a book without a strap)."""
+    if not has_strap(book):
+        return None
+    import cover_shape
+    import journal_geom as G
+    board = (G.cover_of(book) or (1.08, 0))[0]
+    covers = [_texture_path(book, book.get(f)) for f in ('back_exterior_image', 'front_exterior_image')]
+    return cover_shape.strap_leather(covers, paths.cache_dir('covers'), G.STRAP_W / board,
+                                     G.STRAP_REACH + 0.1 / board)
+
+
 def for_scene(book):
     """The template in the form the Blender scene reads (absolute paths, linear colours)."""
     emblem = None
@@ -282,7 +299,7 @@ def for_scene(book):
         board_mm=book.get('board_mm'), paper_mm=book.get('paper_mm'),
         edge_image=_edge_image(book), edge_rgb=_edge_rgb(book),       # real size: the camera frames the Leather Journal's size
         page_count=book.get('page_count'),
-        strap=bool(book.get('strap')) and book.get('kind') == 'journal',
+        strap=has_strap(book), strap_image=_strap_image(book),
         paper_odd_image=_texture_path(book, book.get('paper_odd_image')),
         paper_even_image=_texture_path(book, book.get('paper_even_image')),
         joint_image=_texture_path(book, book.get('joint_image')),

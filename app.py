@@ -32,6 +32,7 @@ import encode
 import paths
 import picture_finder
 import picture_store
+import nav_ball
 import project_files
 import templates
 import updater
@@ -353,6 +354,7 @@ class Studio(QMainWindow):
             old = QSettings('StrokeDot', OLD_NAME)
             for key in old.allKeys():
                 self.settings.setValue(key, old.value(key))
+        self.project_path = None             # the project file "Save project" writes to
         self.worker = None
         self.update_thread = None
         self.preview_frames, self.preview_index = [], 0
@@ -400,9 +402,14 @@ class Studio(QMainWindow):
         b = QPushButton('Open project…')
         b.clicked.connect(self._open_project)
         top.addWidget(b)
-        b = QPushButton('Save project…')
-        b.clicked.connect(self._save_project)
+        self.save_btn = QPushButton('Save project')
+        self.save_btn.clicked.connect(lambda: self._save_project())
+        top.addWidget(self.save_btn)
+        b = QPushButton('Save as…')
+        b.setToolTip('Save this work under another name or in another folder; from then on "Save project" saves there')
+        b.clicked.connect(lambda: self._save_project_as())
         top.addWidget(b)
+        QShortcut(QKeySequence.StandardKey.Save, self).activated.connect(lambda: self._save_project())
         top.addStretch(1)
         self.summary = QLabel()
         self.summary.setObjectName('summary')
@@ -589,6 +596,7 @@ class Studio(QMainWindow):
         self.live = LiveView() if (LiveView is not None and GL_IMPORT_ERROR is None) else None
         self.framing = self.live or FramingView()
         self.views.addWidget(self.framing)
+        self._add_nav_ball()
         self.views.addWidget(self.preview)
         self.gltf = None
         row = QHBoxLayout()
@@ -2302,6 +2310,7 @@ class Studio(QMainWindow):
     def _true_shape(self, on):
         if self.live is not None:
             self.live.true_shape = bool(on)
+            self.nav_ball.setVisible(not on)          # (that view has no camera to turn)
             self.live.update()
         if on:
             cm = self._book().get('page_size_cm') if self.books else None
@@ -2329,6 +2338,7 @@ class Studio(QMainWindow):
         aspect = float(self._book().get('page_aspect', 1.4)) if self.books else 1.4
         cam = self._cam()
         self.framing.set_view(cam, aspect, w / h)
+        self.nav_ball.set_cam(cam)
         live = getattr(self, 'live', None)
         if live is not None and hasattr(live, 'set_view') and getattr(live, 'scene', None) is not None:
             live.set_view(cam, aspect=w / h)
@@ -2396,6 +2406,11 @@ class Studio(QMainWindow):
             except ValueError:
                 v = {}
         self._apply_state(v)
+        known = self.settings.value('project_file')
+        if known is None:                             # first start with one-click saving
+            self._set_project(project_files.same_work(v))
+        else:
+            self._set_project(known if known and Path(known).exists() else None)
         QTimer.singleShot(0, self._tell_lost_pictures)       # once the window is up
 
     def _new_leather_book(self):
@@ -2436,8 +2451,9 @@ class Studio(QMainWindow):
                 'Saved projects and your own templates are not touched.',
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                 QMessageBox.StandardButton.No)
-            if answer != QMessageBox.StandardButton.Yes:
+            if answer != QMessageBox.StandardButton.Yes or not self._keep_changes():
                 return
+        self._set_project(None)                # its first Save makes a new file, never writes over the old one
 
         self.book_combo.setCurrentIndex(index)
         book = self.books[index]
@@ -2456,15 +2472,64 @@ class Studio(QMainWindow):
             f'New leather book ready - {self.page_count.value()} sheets, '
             '0 pages. Page art and timeline cleared. Press "Preview still" to see it.')
 
+    def _set_project(self, path):
+        """Which file is this work's project (None: not saved yet). Shown in the window's title."""
+        self.project_path = Path(path) if path else None
+        self.settings.setValue('project_file', str(path) if path else '')
+        name = f'{self.project_path.stem} - ' if path else ''
+        self.setWindowTitle(f'{name}{APP_NAME} {APP_VERSION}')
+        self.save_btn.setToolTip(f'Save to {self.project_path} (Ctrl+S)' if path else
+                                 'Save this work as a project in Documents\\MotionCraft Projects (Ctrl+S)')
+
     def _save_project(self):
-        path, _ = QFileDialog.getSaveFileName(self, 'Save project', self._projects_folder(),
-                                              'MotionCraft project (*.hmproj)')
-        if path:
-            Path(path).write_text(json.dumps(self._state(), indent=2), encoding='utf-8')
-            self.settings.setValue('proj_dir', str(Path(path).parent))
-            self.status.setText(f'Project saved: {path}')
+        """One click, no questions: into this work's project file (made the first time)."""
+        try:
+            self._write_project(self.project_path or project_files.new_path(self._book().get('name') or APP_NAME))
+        except OSError as exc:
+            QMessageBox.warning(self, APP_NAME, f'The project could not be saved:\n{exc}\n\n'
+                                                'Use "Save as…" to save it in another folder.')
+            return False
+        return True
+
+    def _save_project_as(self):
+        start = self.project_path or Path(self._projects_folder()) / f'{self._book().get("name") or APP_NAME}.hmproj'
+        path, _ = QFileDialog.getSaveFileName(self, 'Save project as', str(start), 'MotionCraft project (*.hmproj)')
+        if not path:
+            return
+        if not project_files.is_project(path):
+            QMessageBox.warning(self, APP_NAME, 'MotionCraft uses that file for its automatic copies. '
+                                                'Please pick another name or folder.')
+            return
+        try:
+            self._write_project(path)
+        except OSError as exc:
+            QMessageBox.warning(self, APP_NAME, f'The project could not be saved:\n{exc}')
+
+    def _write_project(self, path):
+        project_files.save(self._state(), path)
+        self._set_project(path)
+        self.status.setText(f'Project saved: {path}')
+
+    def _keep_changes(self):
+        """Before other work takes this one's place: offer to save what changed. False = stay here."""
+        if self.project_path is None:
+            return True
+        try:
+            saved = json.loads(self.project_path.read_text(encoding='utf-8'))
+        except (OSError, ValueError):
+            saved = None
+        if saved == json.loads(json.dumps(self._state())):
+            return True
+        b = QMessageBox.StandardButton
+        answer = QMessageBox.question(self, APP_NAME, f'Save the changes to "{self.project_path.stem}" first?',
+                                      b.Save | b.Discard | b.Cancel, b.Save)
+        if answer == b.Save:
+            return self._save_project()
+        return answer == b.Discard
 
     def _open_project(self):
+        if not self._keep_changes():
+            return
         path, _ = QFileDialog.getOpenFileName(self, 'Open project', self._projects_folder(),
                                               'MotionCraft project (*.hmproj)')
         if not path:
@@ -2474,6 +2539,8 @@ class Studio(QMainWindow):
         except (OSError, ValueError) as exc:
             QMessageBox.warning(self, APP_NAME, f'Could not open that project: {exc}')
             return
+        # (an automatic copy is only a start: saving it makes a project of its own)
+        self._set_project(path if project_files.is_project(path) else None)
         self.status.setText(f'Opened {Path(path).name}' + (f' — {missing} picture(s) not found.' if missing else ''))
         self._tell_lost_pictures()
 
@@ -2869,6 +2936,20 @@ class Studio(QMainWindow):
                 self.spreads.setCurrentRow(s)
                 self.spreads.blockSignals(False)
 
+    def _add_nav_ball(self):
+        """Blender's axis ball in the 3D view's corner."""
+        self.nav_ball = nav_ball.NavBall(self.framing)
+        self.nav_ball.orbit.connect(self._orbit)
+        self.nav_ball.picked.connect(self._look_from)
+
+    def _look_from(self, axis):
+        tilt, turn = nav_ball.view_from(axis, self.tilt.value(), self.turn.value())
+        self.roll.setValue(0)
+        self.tilt.setValue(tilt)
+        self.turn.setValue(turn)
+        self.status.setText(f'Looking at the book from {nav_ball.side_name(tilt, turn)}. The video uses this camera '
+                            'too; Ctrl+Z brings the one before back.')
+
     def _live_failed(self, reason):
         """No usable OpenGL on this PC: fall back to the outline view."""
         if self.live is None:
@@ -2877,6 +2958,8 @@ class Studio(QMainWindow):
         self.live = None
         self.framing = FramingView()
         self.views.insertWidget(0, self.framing)
+        self._add_nav_ball()
+        self.nav_ball.show()
         self.views.removeWidget(old)
         old.deleteLater()
         self.framing.orbit.connect(self._orbit)

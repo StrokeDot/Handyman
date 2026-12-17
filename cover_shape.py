@@ -160,3 +160,55 @@ def tinted_leather(leather_path, rgb, out_dir, size=1024):
         return str(out)
     except Exception:
         return leather_path
+
+
+def strap_leather(covers, out_dir, width, length):
+    """A strip of the covers' own leather for a journal's strap, as a PNG path (None when no cover
+    can be read). It is cut from the plainest band across a cover's middle - no border, no emblem -
+    at the cover's own scale, so the colour and the grain are the book's.
+    covers: cover pictures to look in; width, length: the strap, as shares of the cover's width."""
+    covers = [str(p) for p in covers if p and Path(p).exists()]
+    if not covers:
+        return None
+    try:
+        tag = hashlib.sha1(b'strap1' + b''.join(hashlib.sha1(Path(p).read_bytes()).digest() for p in covers)
+                           + f'{width:.4f}|{length:.4f}'.encode()).hexdigest()[:16]
+        out = Path(out_dir) / f'strap_{tag}.png'
+        if out.exists():
+            return str(out)
+        from PIL import Image
+        best = None
+        for p in covers:
+            with Image.open(p) as im:
+                rgb = np.asarray(im.convert('RGB')).astype(np.float32)
+            h, w = rgb.shape[:2]
+            band = max(8, int(round(width * w)))
+            x0, x1 = int(0.17 * w), int(0.83 * w)
+            if h * 0.72 <= band:
+                continue
+            inner = rgb[:, x0:x1]
+            plain = np.median(inner[int(0.14 * h):int(0.86 * h)].reshape(-1, 3), axis=0)
+            off = np.square(inner - plain).sum(axis=2).mean(axis=1)         # how unlike plain leather each row is
+            sums = np.concatenate([[0.0], np.cumsum(off)])
+            tops = np.arange(int(0.14 * h), int(0.86 * h) - band + 1)
+            score = (sums[tops + band] - sums[tops]) / band
+            k = int(score.argmin())
+            if best is None or score[k] < best[0]:
+                best = (float(score[k]), inner[tops[k]:tops[k] + band], w)
+        if best is None:
+            return None
+        _, strip, w = best
+        need = max(16, int(round(length * w)))
+        while strip.shape[1] < need:                         # longer than a cover: mirrored, so no seam shows
+            strip = np.concatenate([strip, strip[:, ::-1]], axis=1)
+        strip = strip[:, :need]
+        n = strip.shape[0]
+        edge = np.minimum(np.arange(n), np.arange(n)[::-1]) / max(1.0, 0.09 * n)      # worn, darker long edges
+        strip = strip * (0.62 + 0.38 * np.clip(edge, 0, 1) ** 0.7)[:, None, None]
+        Path(out_dir).mkdir(parents=True, exist_ok=True)
+        tmp = out.with_suffix('.tmp.png')
+        Image.fromarray(strip.clip(0, 255).astype(np.uint8), 'RGB').save(tmp, compress_level=1)
+        tmp.replace(out)
+        return str(out)
+    except Exception:
+        return None

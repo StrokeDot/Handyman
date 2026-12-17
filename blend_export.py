@@ -145,7 +145,7 @@ BackBoard       back cover (stays flat)
 FrontHinge      turns the front cover; FrontBoard hangs on it
 Spine, SpineCore, Joint   leather spine, the block's back and the gutter; they change shape as the book opens
 Sheet01...      the paper sheets, first one on top; each has a front page, a back page and an edge material
-StrapHinge, StrapFold     the closing strap, when the book has one""",
+Strap, StrapKeeper     a journal's leather strap (bends with shape keys) and the loop on the cover""",
     'classic': """Book            the whole book; move, turn or size this one
 CoverRight      back cover (stays flat)
 FrontCoverHinge turns the front cover; CoverLeft hangs on it
