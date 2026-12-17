@@ -735,7 +735,7 @@ class Studio(QMainWindow):
         self.turn = self._slider(-180, 180, 0)
         self.roll = self._slider(-180, 180, 0)
         self.lens = self._slider(18, 100, 35)
-        self.zoom = self._slider(50, 250, 100)
+        self.zoom = self._slider(50, cf.MAX_ZOOM_PERCENT, 100)
         self.shift_x = self._slider(-60, 60, 0)
         self.shift_y = self._slider(-60, 60, 0)
         for label, sl in (('Look from above ↕', self.tilt), ('Walk around ↔', self.turn),
@@ -2453,7 +2453,7 @@ class Studio(QMainWindow):
                 QMessageBox.StandardButton.No)
             if answer != QMessageBox.StandardButton.Yes or not self._keep_changes():
                 return
-        self._set_project(None)                # its first Save makes a new file, never writes over the old one
+        self._set_project(None)                # first Save asks for a name, never writes over the old one
 
         self.book_combo.setCurrentIndex(index)
         book = self.books[index]
@@ -2479,31 +2479,47 @@ class Studio(QMainWindow):
         name = f'{self.project_path.stem} - ' if path else ''
         self.setWindowTitle(f'{name}{APP_NAME} {APP_VERSION}')
         self.save_btn.setToolTip(f'Save to {self.project_path} (Ctrl+S)' if path else
-                                 'Save this work as a project in Documents\\MotionCraft Projects (Ctrl+S)')
+                                 'Choose a name to save this project (Ctrl+S)')
 
     def _save_project(self):
-        """One click, no questions: into this work's project file (made the first time)."""
+        """Save named projects in place; make the user choose the first name."""
+        if self.project_path is None:
+            return self._save_project_as(first_save=True)
         try:
-            self._write_project(self.project_path or project_files.new_path(self._book().get('name') or APP_NAME))
+            self._write_project(self.project_path)
         except OSError as exc:
             QMessageBox.warning(self, APP_NAME, f'The project could not be saved:\n{exc}\n\n'
                                                 'Use "Save as…" to save it in another folder.')
             return False
         return True
 
-    def _save_project_as(self):
-        start = self.project_path or Path(self._projects_folder()) / f'{self._book().get("name") or APP_NAME}.hmproj'
-        path, _ = QFileDialog.getSaveFileName(self, 'Save project as', str(start), 'MotionCraft project (*.hmproj)')
-        if not path:
-            return
+    def _save_project_as(self, first_save=False):
+        name = self._book().get('name') or APP_NAME
+        start = self.project_path or project_files.new_path(name, self._projects_folder())
+        title = 'Name and save your project' if first_save else 'Save project as'
+        chosen, _ = QFileDialog.getSaveFileName(self, title, str(start), 'MotionCraft project (*.hmproj)')
+        if not chosen:
+            return False
+        path = Path(chosen)
+        added_extension = path.suffix.lower() != '.hmproj'
+        if added_extension:
+            path = path.with_name(path.name + '.hmproj')
         if not project_files.is_project(path):
             QMessageBox.warning(self, APP_NAME, 'MotionCraft uses that file for its automatic copies. '
                                                 'Please pick another name or folder.')
-            return
+            return False
+        if added_extension and path.exists():
+            # The native dialog may have received a different filename and not checked for overwrite.
+            b = QMessageBox.StandardButton
+            if QMessageBox.question(self, APP_NAME, f'Replace the existing project "{path.name}"?',
+                                    b.Yes | b.No, b.No) != b.Yes:
+                return False
         try:
             self._write_project(path)
         except OSError as exc:
             QMessageBox.warning(self, APP_NAME, f'The project could not be saved:\n{exc}')
+            return False
+        return True
 
     def _write_project(self, path):
         project_files.save(self._state(), path)

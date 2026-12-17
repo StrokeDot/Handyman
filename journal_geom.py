@@ -682,6 +682,7 @@ def camera(cam_settings, frac, aspect, real=None, cinematic=False, slide=True, s
     import camera_fit as cf
     c = cam_settings
     tilt, turn, roll, lens, zoom = c['tilt'], c['turn'], c['roll'], c['lens'], c['zoom']
+    detail_scale = cf.closeup_lens_scale(zoom)
     a = frac * frac * (3 - 2 * frac)
     move = c.get('move', 'none')
     if move == 'push':
@@ -715,7 +716,8 @@ def camera(cam_settings, frac, aspect, real=None, cinematic=False, slide=True, s
         dist = max(dist, cf.fit_distance(base + (pts - base) * k, tilt, turn, roll, lens, aspect, base, fill=0.86))
     if c.get('zoom_mode', 'lens') == 'closer':
         # the camera walks closer: stronger 3D, the near end of the book looks bigger (before 0.10.2)
-        dist /= zoom
+        dist /= zoom / detail_scale
+        lens *= detail_scale
     else:
         # zoom like a real camera lens: the camera stays where it is and the lens gets longer, so
         # zooming in never changes how the book looks, only how big it is

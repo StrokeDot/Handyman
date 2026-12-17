@@ -5,6 +5,7 @@ import sys
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
+from PySide6.QtGui import QKeySequence, QShortcut  # noqa: E402
 from PySide6.QtWidgets import QApplication, QFileDialog, QMessageBox  # noqa: E402
 
 import app  # noqa: E402
@@ -35,17 +36,18 @@ def test_saving_keeps_the_version_before(tmp_path):
     assert pf.new_path('a/b: "c"?', tmp_path).name == 'ab c.hmproj'
 
 
-def test_save_asks_nothing_and_opening_another_switches(tmp_path, monkeypatch):
+def test_named_save_asks_nothing_and_opening_another_switches(tmp_path, monkeypatch):
     QApplication.instance() or QApplication(sys.argv)
     w = app.Studio()
-    w._set_project(None)
+    first = tmp_path / 'Named.hmproj'
+    pf.save(w._state(), first)
+    w._set_project(first)
 
     def asked_for_a_name(*_a, **_k):
         raise AssertionError('Save project asked for a name')
     monkeypatch.setattr(QFileDialog, 'getSaveFileName', asked_for_a_name)
     w._save_project()
-    first = w.project_path
-    assert first.exists() and first.stem in w.windowTitle()
+    assert w.project_path == first and first.exists() and first.stem in w.windowTitle()
     w.turn.setValue(33)
     w._save_project()
     assert w.project_path == first and json.loads(first.read_text(encoding='utf-8'))['cam']['turn'] == 33
@@ -64,6 +66,43 @@ def test_save_asks_nothing_and_opening_another_switches(tmp_path, monkeypatch):
     assert w.project_path == other and w.turn.value() == 5
     w.deleteLater()
 
+
+
+def test_ctrl_s_asks_for_first_project_name_and_then_saves_in_place(tmp_path, monkeypatch):
+    qt = QApplication.instance() or QApplication(sys.argv)
+    w = app.Studio()
+    w._set_project(None)
+    prompts = []
+    selected = iter(['', str(tmp_path / 'My new book')])
+
+    def pick(_parent, title, suggested, kind):
+        prompts.append((title, suggested, kind))
+        return next(selected), kind
+
+    monkeypatch.setattr(QFileDialog, 'getSaveFileName', pick)
+    try:
+        # Verify the real Save binding and its handler without relying on window focus.
+        save_keys = QKeySequence.keyBindings(QKeySequence.StandardKey.Save)
+        shortcuts = [sc for sc in w.findChildren(QShortcut)
+                     if sc.key() in save_keys and sc.isEnabled()]
+        assert len(shortcuts) == 1
+        ctrl_s = shortcuts[0].activated.emit
+
+        ctrl_s()
+        assert len(prompts) == 1 and w.project_path is None
+        assert list(tmp_path.iterdir()) == []
+        ctrl_s()
+        path = tmp_path / 'My new book.hmproj'
+        assert len(prompts) == 2 and 'Name' in prompts[1][0] and '*.hmproj' in prompts[1][2]
+        assert w.project_path == path and path.is_file()
+        w.turn.setValue(35)
+        ctrl_s()
+        assert len(prompts) == 2 and w.project_path == path
+        assert json.loads(path.read_text(encoding='utf-8'))['cam']['turn'] == 35
+    finally:
+        w.hide()
+        w.deleteLater()
+        qt.processEvents()
 
 def test_the_axis_ball_looks_from_the_side_clicked():
     QApplication.instance() or QApplication(sys.argv)

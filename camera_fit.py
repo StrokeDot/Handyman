@@ -10,6 +10,13 @@ import numpy as np
 from page_curl import sheet_vertices
 
 SENSOR = 36.0  # mm, Blender's default sensor width (horizontal for landscape frames)
+MAX_ZOOM_PERCENT = 500
+_DOLLY_ZOOM_LIMIT = 2.5
+
+
+def closeup_lens_scale(zoom):
+    """Past the original dolly stop, magnify through the lens instead of moving into the book."""
+    return max(1.0, zoom / _DOLLY_ZOOM_LIMIT)
 
 PRESETS = {
     'Eye level (reading at a desk)': dict(tilt=50, turn=0, roll=0, lens=35),
@@ -120,6 +127,8 @@ def shot(cam_settings, frac, base_target, book_w, book_h, points, aspect, cinema
     """
     c = cam_settings
     tilt, turn, roll, lens, zoom = c['tilt'], c['turn'], c['roll'], c['lens'], c['zoom']
+    detail_scale = closeup_lens_scale(zoom)
+    zoom /= detail_scale
     a = frac * frac * (3 - 2 * frac)
     move = c.get('move', 'none')
     if move == 'push':
@@ -135,7 +144,7 @@ def shot(cam_settings, frac, base_target, book_w, book_h, points, aspect, cinema
     target = np.asarray(base_target, dtype=float) + np.array([c.get('shift_x', 0.0) * book_w / 2,
                                                               c.get('shift_y', 0.0) * book_h / 2, 0.0])
     cam, r, u, f = pose(tilt, turn, roll, dist, target)
-    return cam, r, u, f, lens
+    return cam, r, u, f, lens * detail_scale
 
 
 def matrix_rows(cam, r, u, f):
