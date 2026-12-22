@@ -16,7 +16,7 @@ Older versions: git log -p -- HANDOFF.md. Before that: the handoffs folder (H = 
 - The strap may cover the logo; a cover with a smaller logo at the top is to come from HENRY IV (F018).
 
 ## Current state
-- NOT PUSHED: 830205b (new layout) and the handoff commit after it, branch fix/closeup-zoom-500. Nothing merged
+- NOT PUSHED: 830205b (new layout), 8f95a16 and the test-guard commit after it, branch fix/closeup-zoom-500. Nothing merged
   into main, APP_VERSION still 0.31.0, no release.
 - Installed in %LOCALAPPDATA%\Programs\MotionCraft on 2026-12-23. Backup beside it:
   MotionCraft-0.31.0-backup-20261223-0610. Roll back: close MotionCraft, copy that folder's content over it.
@@ -30,17 +30,15 @@ Older versions: git log -p -- HANDOFF.md. Before that: the handoffs folder (H = 
 6. logs\live_view.log is 79 MB and never trimmed; ask before deleting, and give it a size limit. (H016)
 
 ## Open: to do or find out
-1. conftest.py, test_close_saves.py and test_save_steps.py do NOT protect the real settings: QSettings(company, app)
-   uses the registry whatever setDefaultFormat says. Only test_app_smoke.py is fixed (it replaces app.QSettings).
-2. Pen and other objects in the shot, then a timeline with one row per object (mockup 2). Not started.
-3. Hand quality: arm placement, page through the fingers mid-turn, the flip at the grab, release and return. (H001)
-4. Use the owner's own hands: live_hands.py and hand_scene.py need per-point skin colour and folds. (H019)
-5. Hands take no part in Go to page, close and reopen steps (H009, H015); the glove does not close on the strap (H020).
-6. test_sheet_layout.py::test_first_visible_right_sheet_stays_above_the_resting_block fails (since before H006).
-7. Saving a book design blocks the window for ~3 s (H005). Live view off + edited steps: fallback ignores them (H008).
-8. Why closing did not save in the installed app is unknown; read logs\app.log first (H016).
-9. The pictures folder is never trimmed: saved projects may point at any copy (H012).
-10. Remove the full strap paths from book.json before sharing a book folder (H020).
+1. Pen and other objects in the shot, then a timeline with one row per object (mockup 2). Not started.
+2. Hand quality: arm placement, page through the fingers mid-turn, the flip at the grab, release and return. (H001)
+3. Use the owner's own hands: live_hands.py and hand_scene.py need per-point skin colour and folds. (H019)
+4. Hands take no part in Go to page, close and reopen steps (H009, H015); the glove does not close on the strap (H020).
+5. test_sheet_layout.py::test_first_visible_right_sheet_stays_above_the_resting_block fails (since before H006).
+6. Saving a book design blocks the window for ~3 s (H005). Live view off + edited steps: fallback ignores them (H008).
+7. Why closing did not save in the installed app is unknown; read logs\app.log first (H016).
+8. The pictures folder is never trimmed: saved projects may point at any copy (H012).
+9. Remove the full strap paths from book.json before sharing a book folder (H020).
 
 ## Known limits, don't "fix" again
 - Saved .blend files open only in the same or a newer Blender (H017).
@@ -59,13 +57,14 @@ Older versions: git log -p -- HANDOFF.md. Before that: the handoffs folder (H = 
 - Build: `.venv\Scripts\python -m PyInstaller --noconfirm MotionCraft.spec`; install: `build\install-from-dist.ps1`
   (not install-local.ps1, it takes an old folder).
 - app.py: `_build` (window), `_build_scene`, `_fold`, `APP_STYLE`. timeline_panel.py: steps. live_view.py: 3D view.
-- A hidden picture of the window needs MOTIONCRAFT_PROJECTS and APPDATA set to temp folders and app.QSettings replaced.
+- Tests and scripts that open the window: `import conftest` before `import app` (throwaway settings, data, projects).
 
 ## Last 5 sessions (newest first; drop the oldest)
+- 2026-12-23 HENRY II: tests can no longer reach the real settings (conftest.py replaces QSettings; done and off the list).
+  Real registry, projects and app data identical before and after a full run. App unchanged, no reinstall.
 - 2026-12-23 HENRY II: new layout (830205b). No new network, file or permission use. My hidden-picture script saved over
   "Last work" in Documents\MotionCraft Projects; restored from the copy made just before (lesson in files-and-tests.md).
   Done and gone from the list: Hand section starts folded (H011; it is in the Scene tab now), smoke test failure (H005).
 - 2026-12-22 HENRY II: StrokeScribe look, opens maximized, opening screen (H022, H023).
 - 2026-12-17 HENRY I: zoom to 500 %, first save asks for a name (H021).
 - 2026-12-17 HENRY II: journal strap, save without questions, axis ball (H020); owner's hands in the project (H019).
-- 2026-12-13 HENRY IV: new icon (H018).

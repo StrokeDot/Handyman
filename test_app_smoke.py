@@ -4,19 +4,13 @@ import sys
 import tempfile
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
-os.environ['APPDATA'] = tempfile.mkdtemp()
-os.environ['MOTIONCRAFT_PROJECTS'] = tempfile.mkdtemp()
 
-from PySide6.QtCore import QSettings  # noqa: E402
+import conftest  # noqa: F401,E402  (throwaway settings and folders)
+
 from PySide6.QtWidgets import QApplication  # noqa: E402
-
-QSettings.setPath(QSettings.Format.IniFormat, QSettings.Scope.UserScope, tempfile.mkdtemp())
 
 import app  # noqa: E402
 from book_dialog import BookDialog  # noqa: E402
-
-# never the owner's real settings: QSettings(company, app) goes to the registry whatever the default format is
-app.QSettings = lambda org, name: QSettings(QSettings.Format.IniFormat, QSettings.Scope.UserScope, org, name)
 
 
 def main():

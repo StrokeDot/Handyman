@@ -1,10 +1,10 @@
 """Written by: HENRY II · 2026-12-11. Copy, paste, empty pages; undo/redo of any change (zoom, camera, pages)."""
 import os
 import sys
-import tempfile
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
-os.environ['APPDATA'] = tempfile.mkdtemp()
+
+import conftest  # noqa: F401,E402  (throwaway settings and folders)
 
 from PySide6.QtWidgets import QApplication  # noqa: E402
 

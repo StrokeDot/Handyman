@@ -2,10 +2,10 @@
 (the note once shared a name with Studio._busy, crashed, and left the cursor spinning)."""
 import os
 import sys
-import tempfile
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
-os.environ['APPDATA'] = tempfile.mkdtemp()
+
+import conftest  # noqa: F401,E402  (throwaway settings and folders)
 
 from PySide6.QtWidgets import QApplication, QDialog  # noqa: E402
 

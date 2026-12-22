@@ -13,6 +13,7 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / 'tools'))
 OUT = Path(sys.argv[1])
 OUT.mkdir(parents=True, exist_ok=True)
+import conftest  # noqa: F401,E402  (throwaway settings, never the real ones)
 os.environ['APPDATA'] = str(OUT / 'appdata_live')
 
 from PIL import Image, ImageDraw  # noqa: E402

@@ -2,16 +2,13 @@
 import json
 import os
 import sys
-import tempfile
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
-os.environ['APPDATA'] = tempfile.mkdtemp()
+
+import conftest  # noqa: F401,E402  (throwaway settings and folders)
 
 from PySide6.QtCore import QSettings  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
-
-QSettings.setDefaultFormat(QSettings.Format.IniFormat)          # never the owner's real settings
-QSettings.setPath(QSettings.Format.IniFormat, QSettings.Scope.UserScope, tempfile.mkdtemp())
 
 import app  # noqa: E402
 
