@@ -61,11 +61,11 @@ if __name__ == '__main__':
 from PySide6.QtCore import QEventLoop, QSettings, QSize, QThread, QTimer, Qt, Signal
 from PySide6.QtGui import QColor, QIcon, QKeySequence, QPainter, QPixmap, QShortcut
 from PySide6.QtWidgets import (
-    QToolButton,
+    QButtonGroup, QToolButton,
     QApplication, QCheckBox, QComboBox, QDialog, QDoubleSpinBox, QFileDialog, QFormLayout,
     QGroupBox, QHBoxLayout, QInputDialog, QLabel, QListWidget, QListWidgetItem, QMainWindow, QMenu,
     QGridLayout, QMessageBox, QProgressBar, QProgressDialog, QPushButton, QScrollArea, QSlider, QSpinBox,
-    QSplitter, QStackedWidget, QTabWidget, QVBoxLayout, QWidget, QFrame,
+    QSizePolicy, QSplitter, QStackedWidget, QTabWidget, QVBoxLayout, QWidget, QFrame,
 )
 
 import blender_bridge as bb
@@ -117,6 +117,7 @@ C = dict(window='#101113', panel='#1A1B1E', raised='#26282C', raised_hover='#303
          input='#222428', border='#33363C', border_strong='#4A4E57', text='#E6E7EA', muted='#A4A7AF',
          dim='#6E727B', accent='#D08A2C', accent_hover='#E39A38', accent_text='#1B1206',
          selection='#3A2E1E', gold='#E8C58A')
+C.update({k: (paths.resource_dir() / 'assets' / f'{k}.svg').as_posix() for k in ('check', 'eye', 'eye_off')})
 C.update({k: (paths.resource_dir() / 'assets' / f'{k}.png').as_posix()
           for k in ('spin_up', 'spin_down', 'spin_up_disabled', 'spin_down_disabled')})   # arrows from StrokeScribe
 APP_STYLE = """
@@ -151,6 +152,23 @@ QToolButton {{ background: {raised}; color: {text}; border: 1px solid transparen
 QToolButton:hover {{ background: {raised_hover}; }}
 QToolButton:checked {{ background: {selection}; border-color: {accent}; }}
 QLabel#hint {{ color: {muted}; }}
+QLabel#heading {{ font-weight: 700; }}
+QPushButton#project {{ background: transparent; font-weight: 600; font-size: 15px; padding: 7px 10px; }}
+QPushButton#project:hover {{ background: {raised}; }}
+QPushButton::menu-indicator {{ image: url("{spin_down}"); subcontrol-origin: padding; subcontrol-position: center right;
+                              right: 9px; width: 10px; height: 6px; }}
+QPushButton#menu, QPushButton#project {{ padding-right: 26px; }}
+QPushButton#object {{ text-align: left; background: transparent; padding: 0px 12px; min-height: 40px; }}
+QPushButton#object:hover {{ background: {raised}; }}
+QPushButton#object:checked {{ background: {selection}; border-color: {accent}; }}
+QCheckBox#eye::indicator {{ width: 20px; height: 20px; border: 0px; background: transparent; image: url("{eye_off}"); }}
+QCheckBox#eye::indicator:checked {{ border: 0px; background: transparent; image: url("{eye}"); }}
+QCheckBox#eye::indicator:disabled {{ border: 0px; background: transparent; image: url("{eye_off}"); }}
+QCheckBox#eye:focus {{ border: 1px solid {accent}; border-radius: 6px; }}
+QGroupBox#plain {{ border: 0px; margin: 0px; padding: 0px; }}
+QToolButton#fold {{ border: 0px; border-top: 1px solid {border}; border-radius: 0px; background: transparent;
+                   font-weight: 600; padding: 10px 2px; }}
+QToolButton#fold:hover {{ color: {gold}; }}
 QLabel#busy {{ background: rgba(16, 17, 19, 235); color: #f2e8da; border: 1px solid {accent};
                border-radius: 12px; padding: 18px 30px; font-size: 15px; }}
 QLabel#summary {{ color: {muted}; font-weight: 600; }}
@@ -210,9 +228,11 @@ QSplitter::handle:horizontal {{ width: 8px; }}
 QSplitter::handle:vertical {{ height: 8px; }}
 QSplitter::handle:hover {{ background: {accent}; }}
 QMenu {{ background: {panel}; color: {text}; border: 1px solid {border_strong}; border-radius: 8px; padding: 6px; }}
-QMenu::item {{ padding: 7px 20px; border-radius: 7px; }}
+QMenu::item {{ padding: 7px 22px 7px 30px; border-radius: 7px; }}
 QMenu::item:selected {{ background: {selection}; }}
 QMenu::item:disabled {{ color: {dim}; }}
+QMenu::indicator {{ width: 14px; height: 14px; left: 7px; border: 1px solid {muted}; border-radius: 4px; }}
+QMenu::indicator:checked {{ background: {accent}; border-color: {accent}; image: url("{check}"); }}
 QMenu::separator {{ height: 1px; background: {border}; margin: 4px 8px; }}
 QToolTip {{ background: #2C2C2C; color: {text}; border: 1px solid {border_strong}; border-radius: 8px; padding: 7px; }}
 QDialog, QMessageBox {{ background: {panel}; }}
@@ -507,8 +527,9 @@ class Studio(QMainWindow):
     # ---------------------------------------------------------------- layout
     def _build(self):
         """Main window, laid out in the order you work:
-        top bar (new / open / save ... render) · left: 1 Book, 2 Pages · centre: preview ·
-        right: tabs for Camera, Animation, Export, Settings."""
+        top bar (project menu ... settings, render) · left: the book and its pages · centre: preview ·
+        right: Scene (what is in the shot), Camera, Animation, Export.
+        New things in the shot (a pen...) get a row in the Scene tab, see _build_scene."""
         central = QWidget()
         central.setObjectName('central')
         self.setCentralWidget(central)
@@ -523,38 +544,40 @@ class Studio(QMainWindow):
         top = QHBoxLayout(top_bar)
         top.setContentsMargins(10, 8, 10, 8)
         top.setSpacing(6)
-        b = QPushButton('New book')
-        b.setToolTip('Start fresh with the Leather Journal (your pages list is cleared)')
-        b.clicked.connect(self._new_leather_book)
-        top.addWidget(b)
-        b = QPushButton('Open project…')
-        b.clicked.connect(self._open_project)
-        top.addWidget(b)
-        self.save_btn = QPushButton('Save project')
-        self.save_btn.clicked.connect(lambda: self._save_project())
-        top.addWidget(self.save_btn)
-        b = QPushButton('Save as…')
-        b.setToolTip('Save this work under another name or in another folder; from then on "Save project" saves there')
-        b.clicked.connect(lambda: self._save_project_as())
-        top.addWidget(b)
+        self.project_btn = QPushButton('New project')
+        self.project_btn.setObjectName('project')
+        m = QMenu(self.project_btn)
+        m.setToolTipsVisible(True)
+        m.addAction('New book', self._new_leather_book).setToolTip(
+            'Start fresh with the Leather Journal (your pages list is cleared)')
+        m.addAction('Open project…', self._open_project)
+        m.addSeparator()
+        self.save_btn = m.addAction('Save project\tCtrl+S', lambda: self._save_project())
+        m.addAction('Save as…', lambda: self._save_project_as()).setToolTip(
+            'Save this work under another name or in another folder; from then on "Save project" saves there')
+        self.project_btn.setMenu(m)
+        top.addWidget(self.project_btn)
         QShortcut(QKeySequence.StandardKey.Save, self).activated.connect(lambda: self._save_project())
         top.addStretch(1)
         self.summary = QLabel()
         self.summary.setObjectName('summary')
         top.addWidget(self.summary)
         top.addSpacing(12)
+        self.settings_btn = QPushButton('Settings')
+        self.settings_btn.setObjectName('tab')
+        self.settings_btn.setCheckable(True)
+        self.settings_btn.setToolTip('Blender, updates and sources')
+        self.settings_btn.toggled.connect(lambda on: self.side.setCurrentIndex(1 if on else 0))
+        top.addWidget(self.settings_btn)
         self.render_btn = QPushButton('Render video')
         self.render_btn.setObjectName('primary')
         self.render_btn.setToolTip('Make the final video with everything you set')
         self.render_btn.clicked.connect(self._render)
         top.addWidget(self.render_btn)
         self.cancel_btn = QPushButton('Cancel')
-        self.cancel_btn.setEnabled(False)
+        self.cancel_btn.setVisible(False)           # only while Blender works
         self.cancel_btn.clicked.connect(self._cancel)
         top.addWidget(self.cancel_btn)
-        self.open_btn = QPushButton('Open video folder')
-        self.open_btn.clicked.connect(lambda: self._open_output())
-        top.addWidget(self.open_btn)
         outer.addWidget(top_bar)
 
         root = QSplitter()
@@ -565,20 +588,29 @@ class Studio(QMainWindow):
         lv = QVBoxLayout(left)
         lv.setContentsMargins(12, 2, 12, 12)
 
-        bookbox = QGroupBox('1 · Your book')
-        bl = QVBoxLayout(bookbox)
+        card = QHBoxLayout()
+        card.setContentsMargins(0, 12, 0, 4)
+        card.setSpacing(12)
+        self.cover_thumb = QLabel()
+        self.cover_thumb.setFixedSize(54, 76)
+        card.addWidget(self.cover_thumb)
+        name_col = QVBoxLayout()
+        card.addLayout(name_col, 1)
+        lv.addLayout(card)
+        book_w = QWidget()
+        bl = QVBoxLayout(book_w)
+        bl.setContentsMargins(0, 0, 0, 8)
         self.book_combo = QComboBox()
         self.book_combo.setToolTip('Which book design to use')
         self.book_combo.currentIndexChanged.connect(self._update_summary)
         self.book_combo.currentIndexChanged.connect(self._book_or_size_changed)
         self.book_combo.currentIndexChanged.connect(self._update_engine_ui)
         self.book_combo.activated.connect(self._template_chosen)
-        bl.addWidget(self.book_combo)
+        name_col.addWidget(self.book_combo)
         design = QPushButton('Change book design…')
-        design.setObjectName('accent')
         design.setToolTip('Change the covers (outside and inside), the spine and the paper')
         design.clicked.connect(self._edit_book)
-        bl.addWidget(design)
+        name_col.addWidget(design)
         row = QHBoxLayout()
         row.addWidget(QLabel('Sheets of paper'))
         self.page_count = QSpinBox()
@@ -616,19 +648,28 @@ class Studio(QMainWindow):
         self.blend.currentTextChanged.connect(self._schedule_live)
         r.addWidget(self.blend, 1)
         bl.addWidget(self.blend_row)
-        lv.addWidget(bookbox)
+        lv.addWidget(self._fold('Book options', book_w, False))
 
-        pagebox = QGroupBox('2 · Pages')
+        pagebox = QWidget()
         pl = QVBoxLayout(pagebox)
+        pl.setContentsMargins(0, 0, 0, 0)
+        head = QLabel('Pages')
+        head.setObjectName('heading')
+        pl.addWidget(head)
         self.pages = QListWidget()          # the pages themselves (the data); shown below as open spreads
         self.pages.setVisible(False)
         self.pages.model().rowsMoved.connect(self._pages_changed)
         self.page_summary = QLabel()
-        self.page_summary.setObjectName('summary')
+        self.page_summary.setObjectName('hint')
+        self.page_summary.setWordWrap(True)
         pl.addWidget(self.page_summary)
         self.spreads = QListWidget()
-        self.spreads.setIconSize(QSize(136, 92))
-        self.spreads.setSpacing(2)
+        self.spreads.setViewMode(QListWidget.ViewMode.IconMode)     # a large picture with its text below
+        self.spreads.setFlow(QListWidget.Flow.TopToBottom)
+        self.spreads.setWrapping(False)
+        self.spreads.setMovement(QListWidget.Movement.Static)
+        self.spreads.setVerticalScrollMode(QListWidget.ScrollMode.ScrollPerPixel)
+        self.spreads.setIconSize(QSize(*self.THUMB))
         self.spreads.setWordWrap(True)
         self.spreads.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.spreads.setToolTip('The book as you see it when it is open, two pages at a time. '
@@ -641,13 +682,13 @@ class Studio(QMainWindow):
         self._page_keys()
         pl.addWidget(self.spreads, 1)
         self.layers_btn = QPushButton('Pictures and text on these pages…')
-        self.layers_btn.setObjectName('accent')
         self.layers_btn.setToolTip('Put pictures and text on the selected open pages (or double-click them). '
                                    '"Ink on the page" makes a picture look printed on the paper.')
         self.layers_btn.clicked.connect(self._edit_layers)
         pl.addWidget(self.layers_btn)
         row = QHBoxLayout()
-        add_btn = QPushButton('Add pages  ▾')
+        add_btn = QPushButton('Add pages')
+        add_btn.setObjectName('menu')
         add_btn.setToolTip('Make the book longer')
         add_menu = QMenu(add_btn)
         add_menu.addAction('2 blank pages (one more sheet of paper)', self._add_blank)
@@ -655,7 +696,7 @@ class Studio(QMainWindow):
         add_menu.addAction('A page of text…', self._add_text)
         add_btn.setMenu(add_menu)
         row.addWidget(add_btn)
-        self.page_btn = QPushButton('This page  ▾')
+        self.page_btn = QPushButton('This page…')
         self.page_btn.setToolTip('Move, empty or remove one of the selected pages')
         self.page_btn.clicked.connect(lambda: self._page_menu().exec(
             self.page_btn.mapToGlobal(self.page_btn.rect().bottomLeft())))
@@ -677,8 +718,9 @@ class Studio(QMainWindow):
         self.layout_hint.setObjectName('hint')
         self.layout_hint.setWordWrap(True)
         pl.addWidget(self.layout_hint)
-        self.page_framing = QGroupBox('Fit the selected image on its page')
-        pf = QFormLayout(self.page_framing)
+        fit_w = QWidget()
+        pf = QFormLayout(fit_w)
+        self.page_framing = self._fold('Fit the selected image on its page', fit_w, False)
         row = QHBoxLayout()
         self.p_fit = QComboBox()
         self.p_fit.addItems(['Fit', 'Fill', 'Stretch'])
@@ -709,13 +751,14 @@ class Studio(QMainWindow):
         self.p_x.valueChanged.connect(self._apply_page_fit)
         self.p_y.valueChanged.connect(self._apply_page_fit)
         lv.addWidget(pagebox, 1)
+        left.setMinimumWidth(280)
         root.addWidget(left)
 
         # ---- centre: preview ----------------------------------------------------------
         mid = self._panel()
         mv = QVBoxLayout(mid)
         mv.setContentsMargins(12, 12, 12, 10)
-        self.preview = QLabel('Press "Render a still" to see your book as the final video will look.\n'
+        self.preview = QLabel('Open "Test" and choose "Render a still" to see your book as the final video will look.\n'
                               'The checkerboard means transparent.')
         self.preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.preview.setMinimumSize(560, 320)
@@ -728,6 +771,7 @@ class Studio(QMainWindow):
         self.views.addWidget(self.preview)
         self.gltf = None
         row = QHBoxLayout()
+        row.addStretch(1)
         self.view_shot = QPushButton('Live view')
         self.view_shot.setToolTip('Instant preview. Drag: left = look around, right = move, wheel = zoom, '
                                   'double-click = reset')
@@ -747,14 +791,20 @@ class Studio(QMainWindow):
         self.true_btn.setEnabled(self.live is not None)
         row.addWidget(self.true_btn)
         row.addStretch(1)
-        self.still_btn = QPushButton('Render a still')
+        self.test_btn = QPushButton('Test')
+        self.test_btn.setObjectName('menu')
+        self.test_btn.setToolTip('Try your book in Blender, or save one picture, before you render the whole video')
+        m = QMenu(self.test_btn)
+        m.setToolTipsVisible(True)
+        self.still_btn = m.addAction('Render a still', self._preview_still)
         self.still_btn.setToolTip('Blender renders one picture of the open book - the real look, in about a minute')
-        self.still_btn.clicked.connect(self._preview_still)
-        self.anim_btn = QPushButton('Quick test video')
+        self.anim_btn = m.addAction('Quick test video', self._preview_anim)
         self.anim_btn.setToolTip('Blender renders a rough, low-quality video of the first two page turns')
-        self.anim_btn.clicked.connect(self._preview_anim)
-        row.addWidget(self.still_btn)
-        row.addWidget(self.anim_btn)
+        m.addSeparator()
+        self.picture_btn = m.addAction('Export this picture', lambda: self._export_picture())
+        self.picture_btn.setToolTip('Save the moment the slider is on as one PNG picture (same look and size as\n'
+                                    'the video, see-through background), e.g. a blank page to draw on in StrokeScribe')
+        self.test_btn.setMenu(m)
         self.view_gltf = QPushButton('glTF Viewport (Beta)')
         self.view_gltf.setCheckable(True)
         self.view_gltf.setVisible(False)
@@ -762,13 +812,8 @@ class Studio(QMainWindow):
         mv.addLayout(row)
         mv.addWidget(self.views, 1)
         self.playbar = QWidget()
-        pbv = QVBoxLayout(self.playbar)
-        pbv.setContentsMargins(0, 0, 0, 0)
-        pbv.setSpacing(4)
-        pb = QHBoxLayout()
-        pb2 = QHBoxLayout()
-        pbv.addLayout(pb)
-        pbv.addLayout(pb2)
+        pb = QHBoxLayout(self.playbar)
+        pb.setContentsMargins(0, 0, 0, 0)
         self.play_btn = QPushButton('▶ Play')
         self.play_btn.setFixedWidth(90)
         self.play_btn.clicked.connect(self._toggle_play)
@@ -777,37 +822,41 @@ class Studio(QMainWindow):
         self.scrub.valueChanged.connect(self._scrubbed)
         self.time_label = QLabel('0.0 s')
         self.time_label.setFixedWidth(90)
-        self.picture_btn = QPushButton('Export this picture')
-        self.picture_btn.setToolTip('Save the moment the slider is on as one PNG picture (same look and size as\n'
-                                    'the video, see-through background), e.g. a blank page to draw on in StrokeScribe')
-        self.picture_btn.clicked.connect(lambda: self._export_picture())
         self.speed = QComboBox()
         self.speed.addItems(['0.25×', '0.5×', '1×', '1.5×', '2×'])
         self.speed.setCurrentText('1×')
         self.speed.setToolTip('Playback speed of the live view (the video is not affected)')
         self.speed.currentTextChanged.connect(self._speed_changed)
-        self.loop = QCheckBox('Repeat')
-        self.loop.setToolTip('Start again from the beginning when playback reaches the end')
-        self.loop.setChecked(True)
-        self.loop.toggled.connect(lambda on: setattr(self.live, 'loop', on) if self.live else None)
-        self.drag_pages = QCheckBox('Drag pages with the mouse')
-        self.drag_pages.setToolTip('Left-drag a page in the live view to turn it')
-        self.drag_pages.toggled.connect(lambda on: setattr(self.live, 'drag_pages', on) if self.live else None)
-        self.record = QCheckBox('Record turns')
-        self.record.setToolTip('While on, each page you drag with the mouse is added to the animation')
-        self.show_where = QCheckBox('Page numbers')
-        self.show_where.setToolTip('Show which pages are open, in the corner of the live view (never in the video)')
-        self.show_where.setChecked(True)
-        self.show_where.toggled.connect(lambda on: self._update_where())
-        # row 1: play and the timeline bar (drag it to move through the animation); row 2: options
-        self.scrub.setMinimumWidth(240)
-        for wdg in (self.play_btn, self.scrub, self.time_label, self.picture_btn):
+        self.view_btn = QPushButton('View options')
+        self.view_btn.setObjectName('menu')
+        m = QMenu(self.view_btn)
+        m.setToolTipsVisible(True)
+
+        def option(text, tip, fn=None, on=False):
+            a = m.addAction(text)
+            a.setCheckable(True)
+            a.setChecked(on)
+            a.setToolTip(tip)
+            if fn:
+                a.toggled.connect(fn)
+            return a
+        self.loop = option('Repeat', 'Start again from the beginning when playback reaches the end',
+                           lambda on: setattr(self.live, 'loop', on) if self.live else None, True)
+        self.show_where = option('Page numbers', 'Show which pages are open, in the corner of the live view '
+                                 '(never in the video)', lambda on: self._update_where(), True)
+        m.addSeparator()
+        self.drag_pages = option('Drag pages with the mouse', 'Left-drag a page in the live view to turn it',
+                                 lambda on: setattr(self.live, 'drag_pages', on) if self.live else None)
+        self.record = option('Record turns', 'While on, each page you drag with the mouse is added to the animation')
+        self.view_btn.setMenu(m)
+        # play and the timeline bar (drag it to move through the animation)
+        self.scrub.setMinimumWidth(120)
+        for wdg in (self.play_btn, self.time_label, self.scrub, self.speed, self.view_btn):
             pb.addWidget(wdg, 1 if wdg is self.scrub else 0)
-        pb2.addWidget(QLabel('Speed'))
-        for wdg in (self.speed, self.loop, self.drag_pages, self.record, self.show_where):
-            pb2.addWidget(wdg)
-        pb2.addStretch(1)
-        mv.addWidget(self.playbar)
+        row = QHBoxLayout()
+        row.addWidget(self.playbar, 1)
+        row.addWidget(self.test_btn, 0, Qt.AlignmentFlag.AlignRight)     # stays when there is no live view
+        mv.addLayout(row)
         self.playbar.setVisible(self.live is not None)
         if self.live is not None:
             self.live.frameChanged.connect(self._live_frame)
@@ -820,6 +869,7 @@ class Studio(QMainWindow):
         self._live_timer.timeout.connect(self._refresh_live)
         self.progress = QProgressBar()
         self.progress.setTextVisible(True)
+        self.progress.setVisible(False)             # only while Blender works
         mv.addWidget(self.progress)
         self.status = QLabel('Ready.')
         self.status.setObjectName('hint')
@@ -833,6 +883,8 @@ class Studio(QMainWindow):
         tabs.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         self.side_tabs = tabs
 
+        tabs.addTab(self._scrolled(self._build_scene()), 'Scene')
+
         # Camera tab
         cam = QWidget()
         cv = QVBoxLayout(cam)
@@ -841,17 +893,18 @@ class Studio(QMainWindow):
         self.framing.zoomed.connect(lambda n: self.zoom.setValue(round(self.zoom.value() * 1.08 ** n)))
         self.framing.reset.connect(lambda: self._apply_preset(self.shot.currentText()))
         straight = QPushButton('Straighten the book')
-        straight.setObjectName('accent')
         straight.setToolTip('Level the picture: no sideways lean, book facing you squarely, no rotation')
         straight.clicked.connect(self._straighten)
-        cv.addWidget(straight)
-        g = QGroupBox('Camera')
-        f = QFormLayout(g)
+        g, more_w, mine_w = QWidget(), QWidget(), QWidget()
+        f, fm = QFormLayout(g), QFormLayout(more_w)
         self.shot = self._combo(cf.PRESETS)
         self._add_my_cameras()
         self.shot.currentTextChanged.connect(self._apply_preset)
         f.addRow('Start from', self.shot)
-        mine = QHBoxLayout()
+        self.move = self._combo(cf.MOVES)
+        self.move.currentTextChanged.connect(self._camera_changed)
+        f.addRow('Camera motion', self.move)
+        mine = QHBoxLayout(mine_w)
         b = QPushButton('Save my camera…')
         b.setToolTip('Keep this camera under a name of your own. It appears in "Start from" for every book, '
                      'so all your books can use the same shot.')
@@ -861,7 +914,6 @@ class Studio(QMainWindow):
         self.del_cam.setToolTip('Delete the selected camera of your own')
         self.del_cam.clicked.connect(self._delete_my_camera)
         mine.addWidget(self.del_cam)
-        f.addRow('', mine)
         self.tilt = self._slider(-89, 89, 50)
         self.turn = self._slider(-180, 180, 0)
         self.roll = self._slider(-180, 180, 0)
@@ -869,12 +921,14 @@ class Studio(QMainWindow):
         self.zoom = self._slider(50, cf.MAX_ZOOM_PERCENT, 100)
         self.shift_x = self._slider(-60, 60, 0)
         self.shift_y = self._slider(-60, 60, 0)
-        for label, sl in (('Look from above ↕', self.tilt), ('Walk around ↔', self.turn),
-                          ('Lean sideways', self.roll), ('Zoom', self.zoom),
-                          ('Move left / right', self.shift_x), ('Move down / up', self.shift_y),
-                          ('Perspective', self.lens)):
+        self._cam_numbers = []
+        for form, label, sl, unit in ((f, 'Look from above ↕', self.tilt, '°'), (f, 'Walk around ↔', self.turn, '°'),
+                                      (f, 'Zoom', self.zoom, ' %'), (fm, 'Lean sideways', self.roll, '°'),
+                                      (fm, 'Move left / right', self.shift_x, ''),
+                                      (fm, 'Move down / up', self.shift_y, ''),
+                                      (fm, 'Perspective', self.lens, ' mm')):
             sl.valueChanged.connect(self._camera_changed)
-            f.addRow(label, sl)
+            form.addRow(label, self._with_value(sl, unit))
         self.zoom_mode = QComboBox()
         self.zoom_mode.addItem('Lens (the book keeps its look)', 'lens')
         self.zoom_mode.addItem('Move the camera closer (stronger 3D)', 'closer')
@@ -882,13 +936,13 @@ class Studio(QMainWindow):
                                   'Move closer: the camera walks up to the book; the near end looks bigger '
                                   '(the look before version 0.10.2).')
         self.zoom_mode.currentIndexChanged.connect(self._camera_changed)
-        f.addRow('Zoom by', self.zoom_mode)
-        self.move = self._combo(cf.MOVES)
-        self.move.currentTextChanged.connect(self._camera_changed)
-        f.addRow('Camera motion', self.move)
+        fm.addRow('Zoom by', self.zoom_mode)
+        row = QHBoxLayout()
         b = QPushButton('Reset camera')
         b.clicked.connect(lambda: self._apply_preset(self.shot.currentText()))
-        f.addRow(b)
+        row.addWidget(b)
+        row.addWidget(straight)
+        f.addRow(row)
         cv.addWidget(g)
         hint = QLabel('Tip: drag the live view - left button looks around, right button moves, '
                       'mouse wheel zooms, double-click resets.')
@@ -896,48 +950,8 @@ class Studio(QMainWindow):
         hint.setWordWrap(True)
         cv.addWidget(hint)
 
-        xform = QGroupBox('Book position (advanced)')
-        xform.setCheckable(True)
-        xform.setChecked(False)
-        self.xform_box = xform
-        f = QFormLayout(xform)
-        xform_body = QWidget()
-        xf = QFormLayout(xform_body)
-        xf.setContentsMargins(0, 0, 0, 0)
-
-        def num(lo, hi, val, step):
-            s = QDoubleSpinBox()
-            s.setRange(lo, hi)
-            s.setSingleStep(step)
-            s.setDecimals(2)
-            s.setValue(val)
-            s.setMinimumWidth(56)
-            s.setButtonSymbols(QDoubleSpinBox.ButtonSymbols.NoButtons)   # type or scroll the wheel
-            s.valueChanged.connect(self._schedule_live)
-            return s
-
-        row = QHBoxLayout()
-        self.pos_x, self.pos_y, self.pos_z = num(-3, 3, 0, 0.1), num(-3, 3, 0, 0.1), num(-3, 3, 0, 0.1)
-        for w in (self.pos_x, self.pos_y, self.pos_z):
-            row.addWidget(w)
-        xf.addRow('Move X / Y / Z', row)
-        row = QHBoxLayout()
-        self.rot_x, self.rot_y, self.rot_z = num(-180, 180, 0, 5), num(-180, 180, 0, 5), num(-180, 180, 0, 5)
-        for w in (self.rot_x, self.rot_y, self.rot_z):
-            row.addWidget(w)
-        xf.addRow('Rotate X / Y / Z (°)', row)
-        row = QHBoxLayout()
-        self.scl_x, self.scl_y, self.scl_z = num(0.1, 5, 1, 0.1), num(0.1, 5, 1, 0.1), num(0.1, 5, 1, 0.1)
-        for w in (self.scl_x, self.scl_y, self.scl_z):
-            row.addWidget(w)
-        xf.addRow('Scale X / Y / Z', row)
-        b = QPushButton('Reset book position')
-        b.clicked.connect(self._reset_transform)
-        xf.addRow(b)
-        f.addRow(xform_body)
-        xform_body.setVisible(False)
-        xform.toggled.connect(xform_body.setVisible)
-        cv.addWidget(xform)
+        cv.addWidget(self._fold('More camera settings', more_w, False))
+        cv.addWidget(self._fold('My cameras', mine_w, False))
         cv.addStretch(1)
         tabs.addTab(self._scrolled(cam), 'Camera')
 
@@ -952,8 +966,8 @@ class Studio(QMainWindow):
         self.timeline_panel.turnRequested.connect(self._add_turn)
         self.timeline_panel.gotoRequested.connect(self._add_goto)
         av.addWidget(self.timeline_panel, 1)
-        move_w, hand_w, time_w = QWidget(), QWidget(), QWidget()
-        fm, fh, ft = QFormLayout(move_w), QFormLayout(hand_w), QFormLayout(time_w)
+        move_w, time_w = QWidget(), QWidget()
+        fm, ft = QFormLayout(move_w), QFormLayout(time_w)
         f = fm
         self.opening_style = QComboBox()
         self.opening_style.addItem('Standard cover lift', 'standard')
@@ -969,66 +983,6 @@ class Studio(QMainWindow):
         self.turn_style.setToolTip('How each page moves as it turns')
         self.turn_style.currentIndexChanged.connect(self._schedule_live)
         f.addRow('Page turn style', self.turn_style)
-        f = fh
-        self.hand_turns = QCheckBox('Show a 3D hand turning the pages')
-        self.hand_turns.setToolTip('A right hand reaches in, pinches each page by its edge and turns it.\n'
-                                   'It shows in the live view a few seconds after you tick it (Blender works\n'
-                                   'out its movement in the background), in "Preview still" and in the video.')
-        f.addRow(self.hand_turns)
-        self.hand_left = QCheckBox('…and the left hand holds the book')
-        self.hand_left.setChecked(True)
-        self.hand_left.setToolTip('Like Arthur Morgan: the left hand steadies the closed book, moves out of the\n'
-                                  'cover\'s way while it opens, then holds the open book by its bottom-left corner.')
-        self.hand_left.setEnabled(False)
-        self.hand_turns.toggled.connect(self.hand_left.setEnabled)
-        f.addRow(self.hand_left)
-        self.hand_left_style = QComboBox()
-        self.hand_left_style.addItem('On the book (holds its corner)', 'on')
-        self.hand_left_style.addItem('Under the book (holds it up, like Arthur)', 'under')
-        self.hand_left_style.setToolTip('On the book: the book lies on a table and the left hand holds it by the corner.\n'
-                                        'Under the book: the left hand holds the book up from beneath, palm up, like\n'
-                                        'Arthur Morgan reading his journal (no table under it).')
-        self.hand_left_style.setEnabled(False)
-        f.addRow('Left hand', self.hand_left_style)
-        self.hand_size = QSpinBox()
-        self.hand_size.setRange(60, 140)
-        self.hand_size.setSingleStep(5)
-        self.hand_size.setValue(100)
-        self.hand_size.setSuffix(' %')
-        self.hand_size.setToolTip('The hands\' size: 100 % is a real man\'s hand next to the book at its real size')
-        self.hand_size.setEnabled(False)
-        f.addRow('Hand size', self.hand_size)
-
-        def _left_style_on(_=None):
-            self.hand_left_style.setEnabled(self.hand_turns.isChecked() and self.hand_left.isChecked())
-        self.hand_turns.toggled.connect(_left_style_on)
-        self.hand_left.toggled.connect(_left_style_on)
-        self.hand_turns.toggled.connect(self.hand_size.setEnabled)
-        for sig in (self.hand_turns.toggled, self.hand_left.toggled, self.hand_left_style.currentIndexChanged,
-                    self.hand_size.valueChanged):
-            sig.connect(self._schedule_live)
-        # the hand's look, swappable like the book's pictures
-        self.hand_skin = QComboBox()
-        self.hand_skin.addItem('Bare hand (from the photos)', '')
-        self.hand_skin.addItem('Leather glove (the cover\'s leather)', 'book-leather')
-        self.hand_skin.addItem('From a picture…', 'pick')
-        self.hand_skin.setToolTip('What the hand looks like: bare skin, a leather glove like the book\'s cover,\n'
-                                  'or any picture of leather, fabric or skin wrapped over the hand')
-        self.hand_skin.activated.connect(lambda _i: self._hand_pick(self.hand_skin, 'Hand skin'))
-        self.hand_skin.currentIndexChanged.connect(self._schedule_live)
-        f.addRow('Hand skin', self.hand_skin)
-        self.hand_sleeve = QComboBox()
-        self.hand_sleeve.addItem('Brown suede', '')
-        self.hand_sleeve.addItem('From a picture…', 'pick')
-        self.hand_sleeve.setToolTip('The sleeve: brown suede, or any picture of a fabric (repeated over the sleeve)')
-        self.hand_sleeve.activated.connect(lambda _i: self._hand_pick(self.hand_sleeve, 'Sleeve'))
-        self.hand_sleeve.currentIndexChanged.connect(self._schedule_live)
-        f.addRow('Sleeve', self.hand_sleeve)
-        for w in (self.hand_skin, self.hand_sleeve):
-            w.setEnabled(False)
-            self.hand_turns.toggled.connect(w.setEnabled)
-        self.hand_turns.toggled.connect(self._update_opening_controls)
-        self.hand_left.toggled.connect(self._update_opening_controls)
         self.opening_style.currentIndexChanged.connect(self._update_opening_controls)
         self.opening_style.currentIndexChanged.connect(self._schedule_live)
         f = ft
@@ -1059,17 +1013,15 @@ class Studio(QMainWindow):
         f.addRow(self.curl_label, self.curl)
         av.addWidget(self._fold('Timing (for new steps)', time_w, False))
         av.addWidget(self._fold('How the pages move', move_w, False))
-        hand_fold = self._fold('Hand', hand_w, self.hand_turns.isChecked())
-        av.addWidget(hand_fold)
         tabs.addTab(anim, 'Animation')
 
         # Export tab
         exp = QWidget()
         ev = QVBoxLayout(exp)
-        ev.addWidget(self._build_picture_box())
         ev.addWidget(self._build_part_box())
         out = QGroupBox('Video')
-        f = QFormLayout(out)
+        files_w = QWidget()
+        f, ff = QFormLayout(out), QFormLayout(files_w)
         self.resolution = self._combo(RESOLUTIONS)
         self.resolution.currentTextChanged.connect(self._book_or_size_changed)
         self.fps = QComboBox()
@@ -1090,10 +1042,10 @@ class Studio(QMainWindow):
         self.mov.toggled.connect(self.mov_size.setEnabled)
         self.webm = QCheckBox('WebM (small file)')
         self.keep_png = QCheckBox('Also keep the PNG frames')
-        f.addRow(self.mov)
-        f.addRow('MOV file size', self.mov_size)
+        ff.addRow(self.mov)
+        ff.addRow('MOV file size', self.mov_size)
         for w in (self.webm, self.keep_png):
-            f.addRow(w)
+            ff.addRow(w)
         tip = QLabel('Tip: 30 frames per second is plenty for page turns and makes files half the size of 60.')
         tip.setObjectName('hint')
         tip.setWordWrap(True)
@@ -1107,13 +1059,33 @@ class Studio(QMainWindow):
         row.addWidget(b)
         f.addRow('Save to', row)
         ev.addWidget(out)
-        ev.addWidget(self._build_blend_box())
+        self.render_btn2 = QPushButton('Render video')
+        self.render_btn2.setObjectName('primary')
+        self.render_btn2.clicked.connect(self._render)
+        ev.addWidget(self.render_btn2)
+        self.open_btn = QPushButton('Open video folder')
+        self.open_btn.clicked.connect(lambda: self._open_output())
+        ev.addWidget(self.open_btn)
+        ev.addWidget(self._fold('File types (MOV, WebM, PNG)', files_w, False))
+        for title, box in (('A picture instead of a video', self._build_picture_box()),
+                           ('Blender file (to use the book somewhere else)', self._build_blend_box())):
+            box.setTitle('')
+            box.setObjectName('plain')
+            ev.addWidget(self._fold(title, box, False))
         ev.addStretch(1)
-        tabs.addTab(exp, 'Export')
+        tabs.addTab(self._scrolled(exp), 'Export')
 
-        # Settings tab
+        # Settings (the button in the top bar shows them in place of the tabs)
         st = QWidget()
         sv = QVBoxLayout(st)
+        row = QHBoxLayout()
+        head = QLabel('Settings')
+        head.setObjectName('heading')
+        row.addWidget(head, 1)
+        b = QPushButton('Done')
+        b.clicked.connect(lambda: self.settings_btn.setChecked(False))
+        row.addWidget(b)
+        sv.addLayout(row)
         eng = QGroupBox('Blender (the 3D engine)')
         el = QVBoxLayout(eng)
         vrow = QHBoxLayout()
@@ -1163,15 +1135,173 @@ class Studio(QMainWindow):
         srl.addWidget(credits)
         sv.addWidget(src)
         sv.addStretch(1)
-        tabs.addTab(st, 'Settings')
-
-        tabs.setMinimumWidth(360)
-        root.addWidget(tabs)
-        root.setSizes([290, 800, 380])
+        self.side = QStackedWidget()
+        self.side.addWidget(tabs)
+        settings_panel = self._panel()
+        v = QVBoxLayout(settings_panel)
+        v.setContentsMargins(4, 4, 4, 4)
+        v.addWidget(self._scrolled(st))
+        self.side.addWidget(settings_panel)
+        self.side.setMinimumWidth(360)
+        root.addWidget(self.side)
+        root.setSizes([290, 900, 370])
         root.setStretchFactor(1, 1)
 
         for w in (self.turn_s, self.pause_s, self.start_s, self.end_s, self.open_s):
             w.valueChanged.connect(self._update_summary)
+
+    # ---------------------------------------------------------------- the Scene tab
+    def _scene_row(self, key, name, body, eye=False):
+        """One thing in the shot: a row to select it (its settings show below) and, when it can be
+        hidden, an eye. Returns the eye (a tick box), or None."""
+        b = QPushButton(name)
+        b.setObjectName('object')
+        b.setCheckable(True)
+        self.scene_group.addButton(b)
+        b.toggled.connect(body.setVisible)
+        body.setVisible(False)
+        self.scene_rows[key] = b
+        self.scene_list.addWidget(b)
+        if not eye:
+            return None
+        box = QCheckBox()
+        box.setObjectName('eye')
+        box.setAccessibleName(f'Show the {name.lower()}')
+        row = QHBoxLayout(b)
+        row.setContentsMargins(0, 0, 8, 0)
+        row.addStretch(1)
+        row.addWidget(box)
+        return box
+
+    def _build_scene(self):
+        """What is in the shot. Something new (a pen...) is one more _scene_row with its settings."""
+        page = QWidget()
+        sv = QVBoxLayout(page)
+        self.scene_list = QVBoxLayout()
+        self.scene_list.setSpacing(2)
+        sv.addLayout(self.scene_list)
+        self.scene_rows = {}
+        self.scene_group = QButtonGroup(self)          # one selected at a time
+        self.hand_note = QLabel('The cinematic opening has no hands. Choose "Standard cover lift" under '
+                                'Animation, "How the pages move", to use them.')
+        self.hand_note.setObjectName('hint')
+        self.hand_note.setWordWrap(True)
+        self.hand_note.setVisible(False)
+        sv.addWidget(self.hand_note)
+
+        # the book
+        book_w = QGroupBox('Book position')
+        xf = QFormLayout(book_w)
+        self._scene_row('book', 'Book', book_w)
+        sv.addWidget(book_w)
+
+        def num(lo, hi, val, step):
+            s = QDoubleSpinBox()
+            s.setRange(lo, hi)
+            s.setSingleStep(step)
+            s.setDecimals(2)
+            s.setValue(val)
+            s.setMinimumWidth(56)
+            s.setButtonSymbols(QDoubleSpinBox.ButtonSymbols.NoButtons)   # type or scroll the wheel
+            s.valueChanged.connect(self._schedule_live)
+            return s
+
+        row = QHBoxLayout()
+        self.pos_x, self.pos_y, self.pos_z = num(-3, 3, 0, 0.1), num(-3, 3, 0, 0.1), num(-3, 3, 0, 0.1)
+        for w in (self.pos_x, self.pos_y, self.pos_z):
+            row.addWidget(w)
+        xf.addRow('Move X / Y / Z', row)
+        row = QHBoxLayout()
+        self.rot_x, self.rot_y, self.rot_z = num(-180, 180, 0, 5), num(-180, 180, 0, 5), num(-180, 180, 0, 5)
+        for w in (self.rot_x, self.rot_y, self.rot_z):
+            row.addWidget(w)
+        xf.addRow('Rotate X / Y / Z (°)', row)
+        row = QHBoxLayout()
+        self.scl_x, self.scl_y, self.scl_z = num(0.1, 5, 1, 0.1), num(0.1, 5, 1, 0.1), num(0.1, 5, 1, 0.1)
+        for w in (self.scl_x, self.scl_y, self.scl_z):
+            row.addWidget(w)
+        xf.addRow('Scale X / Y / Z', row)
+        b = QPushButton('Reset book position')
+        b.clicked.connect(self._reset_transform)
+        xf.addRow(b)
+
+        # the hands
+        right_w, left_w, look_w = QGroupBox('Right hand'), QGroupBox('Left hand'), QGroupBox('Look of both hands')
+        note = QLabel('Turns the pages. Click the eye to show or hide it.')
+        note.setObjectName('hint')
+        note.setWordWrap(True)
+        QVBoxLayout(right_w).addWidget(note)
+        fl, fh = QFormLayout(left_w), QFormLayout(look_w)
+        note = QLabel('Holds the book while the right hand turns the pages, so it needs the right hand.')
+        note.setObjectName('hint')
+        note.setWordWrap(True)
+        fl.addRow(note)
+        self.hand_turns = self._scene_row('right', 'Right hand', right_w, eye=True)
+        self.hand_turns.setToolTip('A right hand reaches in, pinches each page by its edge and turns it.\n'
+                                   'It shows in the live view a few seconds after you tick it (Blender works\n'
+                                   'out its movement in the background), in "Render a still" and in the video.')
+        self.hand_left = self._scene_row('left', 'Left hand', left_w, eye=True)
+        self.hand_left.setChecked(True)
+        self.hand_left.setToolTip('Like Arthur Morgan: the left hand steadies the closed book, moves out of the\n'
+                                  'cover\'s way while it opens, then holds the open book by its bottom-left corner.')
+        self.hand_left.setEnabled(False)
+        self.hand_turns.toggled.connect(self.hand_left.setEnabled)
+        self.hand_left_style = QComboBox()
+        self.hand_left_style.addItem('On the book (holds its corner)', 'on')
+        self.hand_left_style.addItem('Under the book (holds it up, like Arthur)', 'under')
+        self.hand_left_style.setToolTip('On the book: the book lies on a table and the left hand holds it by the corner.\n'
+                                        'Under the book: the left hand holds the book up from beneath, palm up, like\n'
+                                        'Arthur Morgan reading his journal (no table under it).')
+        self.hand_left_style.setEnabled(False)
+        fl.addRow('Holds the book', self.hand_left_style)
+        self.hand_size = QSpinBox()
+        self.hand_size.setRange(60, 140)
+        self.hand_size.setSingleStep(5)
+        self.hand_size.setValue(100)
+        self.hand_size.setSuffix(' %')
+        self.hand_size.setToolTip('The hands\' size: 100 % is a real man\'s hand next to the book at its real size')
+        self.hand_size.setEnabled(False)
+        fh.addRow('Size', self.hand_size)
+
+        def _left_style_on(_=None):
+            self.hand_left_style.setEnabled(self.hand_turns.isChecked() and self.hand_left.isChecked())
+        self.hand_turns.toggled.connect(_left_style_on)
+        self.hand_left.toggled.connect(_left_style_on)
+        self.hand_turns.toggled.connect(self.hand_size.setEnabled)
+        for sig in (self.hand_turns.toggled, self.hand_left.toggled, self.hand_left_style.currentIndexChanged,
+                    self.hand_size.valueChanged):
+            sig.connect(self._schedule_live)
+        # the hand's look, swappable like the book's pictures
+        self.hand_skin = QComboBox()
+        self.hand_skin.addItem('Bare hand (from the photos)', '')
+        self.hand_skin.addItem('Leather glove (the cover\'s leather)', 'book-leather')
+        self.hand_skin.addItem('From a picture…', 'pick')
+        self.hand_skin.setToolTip('What the hand looks like: bare skin, a leather glove like the book\'s cover,\n'
+                                  'or any picture of leather, fabric or skin wrapped over the hand')
+        self.hand_skin.activated.connect(lambda _i: self._hand_pick(self.hand_skin, 'Hand skin'))
+        self.hand_skin.currentIndexChanged.connect(self._schedule_live)
+        fh.addRow('Skin', self.hand_skin)
+        self.hand_sleeve = QComboBox()
+        self.hand_sleeve.addItem('Brown suede', '')
+        self.hand_sleeve.addItem('From a picture…', 'pick')
+        self.hand_sleeve.setToolTip('The sleeve: brown suede, or any picture of a fabric (repeated over the sleeve)')
+        self.hand_sleeve.activated.connect(lambda _i: self._hand_pick(self.hand_sleeve, 'Sleeve'))
+        self.hand_sleeve.currentIndexChanged.connect(self._schedule_live)
+        fh.addRow('Sleeve', self.hand_sleeve)
+        for w in (self.hand_skin, self.hand_sleeve):
+            w.setEnabled(False)
+            self.hand_turns.toggled.connect(w.setEnabled)
+        self.hand_turns.toggled.connect(self._update_opening_controls)
+        self.hand_left.toggled.connect(self._update_opening_controls)
+        look_w.setVisible(False)
+        for key in ('right', 'left'):
+            self.scene_rows[key].toggled.connect(lambda _=False: look_w.setVisible(
+                self.scene_rows['right'].isChecked() or self.scene_rows['left'].isChecked()))
+        for w in (right_w, left_w, look_w):
+            sv.addWidget(w)
+        sv.addStretch(1)
+        self.scene_rows['book'].setChecked(True)
+        return page
 
     @staticmethod
     def _panel():
@@ -1182,6 +1312,9 @@ class Studio(QMainWindow):
         return w
 
     def _scrolled(self, widget):
+        for c in widget.findChildren(QComboBox):         # a long choice must not push the panel off the window
+            c.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+            c.setMinimumContentsLength(8)
         s = QScrollArea()
         s.setWidgetResizable(True)
         s.setFrameShape(QScrollArea.Shape.NoFrame)
@@ -1200,6 +1333,7 @@ class Studio(QMainWindow):
         for widget in (self.hand_left, self.hand_size, self.hand_skin, self.hand_sleeve):
             widget.setEnabled(hands)
         self.hand_left_style.setEnabled(hands and self.hand_left.isChecked())
+        self.hand_note.setVisible(not standard)
 
     def _update_engine_ui(self, *_):
         """Hide controls the chosen book does not use, so only what matters is on screen."""
@@ -1262,6 +1396,17 @@ class Studio(QMainWindow):
         c = QComboBox()
         c.addItems(list(mapping))
         return c
+
+    def _with_value(self, sl, unit):
+        """A camera slider with its number beside it (kept right by _camera_changed)."""
+        row = QHBoxLayout()
+        num = QLabel(f'{sl.value()}{unit}')
+        self._cam_numbers.append((num, sl, unit))
+        num.setFixedWidth(46)
+        num.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        row.addWidget(sl, 1)
+        row.addWidget(num)
+        return row
 
     def _slider(self, lo, hi, val):
         s = QSlider(Qt.Orientation.Horizontal)
@@ -1336,7 +1481,7 @@ class Studio(QMainWindow):
         if dlg.exec() == QDialog.DialogCode.Accepted:
             saved = templates.save(dlg.result_book(), dlg.new_image, dlg.art_images)
             self._reload_books(saved['folder'])
-            self.status.setText(f'Saved book "{saved["name"]}". Press "Preview still" to see it.')
+            self.status.setText(f'Saved book "{saved["name"]}". Open "Test" and choose "Render a still" to see it.')
 
     def _busy_show(self, text):
         """A small note in the middle of the window while the app works for a few seconds. The work
@@ -1715,9 +1860,14 @@ class Studio(QMainWindow):
             bits.append('1 picture' if pics == 1 else f'{pics} pictures')
         return ', '.join(bits) or 'blank'
 
+    THUMB = (216, 146)              # size of an open spread's picture in the pages list
+
     def _spread_thumb(self, s, images, book):
         """Small picture of an open spread: both pages with what is on them."""
-        W, H = 136, 92
+        # twice as sharp for scaled screens; very long books keep smaller pictures, to save memory
+        n = self.pages.count() // 2
+        k = 2 if n <= 60 else 1
+        W, H = (self.THUMB[0] * k, self.THUMB[1] * k) if n <= 300 else (136, 92)
         pix = QPixmap(W, H)
         pix.fill(QColor('#24242a'))
         aspect = float(book.get('page_aspect', 1.43))
@@ -1761,12 +1911,31 @@ class Studio(QMainWindow):
             if content is not None:
                 p.drawPixmap(x, y0, content)
         p.end()
-        return QIcon(pix)
+        if n <= 300:
+            pix.setDevicePixelRatio(k)
+        icon = QIcon(pix)
+        icon.addPixmap(pix, QIcon.Mode.Selected)      # the selected pages keep their own colours
+        return icon
+
+    def _show_cover(self, book):
+        """The chosen book's front cover, beside its name."""
+        size = self.cover_thumb.size()
+        k = self.devicePixelRatioF()
+        path = templates._texture_path(book, book.get('front_exterior_image'))
+        pix = QPixmap(path) if path else QPixmap()
+        if pix.isNull():
+            pix = QPixmap(size)
+            pix.fill(QColor('#5a3018'))
+        else:
+            pix = pix.scaled(size * k, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+            pix.setDevicePixelRatio(k)
+        self.cover_thumb.setPixmap(pix)
 
     def _rebuild_spreads(self):
         if not hasattr(self, 'spreads') or not self.books:
             return
         book = self._book()
+        self._show_cover(book)
         try:
             images = self._content_images()
         except Exception:  # a broken picture must not empty the list
@@ -1793,7 +1962,8 @@ class Studio(QMainWindow):
                 if not across and a == b == 'blank':
                     what = 'blank'
             item = QListWidgetItem(self._spread_thumb(s, images, book), f'{title}\n{what}')
-            item.setSizeHint(QSize(0, 98))
+            item.setSizeHint(QSize(self.THUMB[0] + 18, self.THUMB[1] + 52))
+            item.setToolTip(what)
             self.spreads.addItem(item)
         self.spreads.setCurrentRow(min(cur, count - 1))
         self.spreads.blockSignals(False)
@@ -2090,9 +2260,10 @@ class Studio(QMainWindow):
                                   f'{filled} with something on them')
         need = required_size(self._book(), 'page') if self.books else None
         size = f' Full-page pictures are made {need[0]} × {need[1]} px.' if need else ''
-        self.layout_hint.setText('Each row is the book open at two pages. Double-click a row to put pictures '
-                                 'or text on it; right-click to move or remove a page. Ctrl+C / Ctrl+V copy '
-                                 'and paste a row, Delete empties it, Ctrl+Z / Ctrl+Y undo and redo any change.' + size)
+        self.layout_hint.setText('Double-click two pages to put pictures or text on them.' + size)
+        self.layout_hint.setToolTip('Right-click two pages to move or remove one of them.\n'
+                                    'Ctrl+C / Ctrl+V copy and paste them, Delete empties them,\n'
+                                    'Ctrl+Z / Ctrl+Y undo and redo any change.')
         self._rebuild_spreads()
         self._update_summary()
         self._record_pages()
@@ -2471,6 +2642,8 @@ class Studio(QMainWindow):
     def _camera_changed(self, *_):
         """Only the camera moved (orbiting, zooming, a preset): the live view just looks from the
         new place - nothing about the book is rebuilt, so dragging around it stays smooth."""
+        for num, sl, unit in self._cam_numbers:
+            num.setText(f'{sl.value()}{unit}')
         if not hasattr(self, 'framing') or not hasattr(self, 'resolution'):
             return
         w, h = RESOLUTIONS[self.resolution.currentText()]
@@ -2537,7 +2710,7 @@ class Studio(QMainWindow):
 
     def _load_settings(self):
         self.output_dir = Path(self.settings.value('out_dir', str(Path.home() / 'Videos' / APP_NAME)))
-        self.out_label.setText(str(self.output_dir))
+        self.out_label.setText(str(self.output_dir).replace('\\', '\\\u200b'))     # may wrap at each folder
         v = project_files.read_autosave()             # the work saved automatically last time
         if v is None:
             try:
@@ -2609,7 +2782,7 @@ class Studio(QMainWindow):
         self._refresh_live()
         self.status.setText(
             f'New leather book ready - {self.page_count.value()} sheets, '
-            '0 pages. Page art and timeline cleared. Press "Preview still" to see it.')
+            '0 pages. Page art and timeline cleared. Open "Test" and choose "Render a still" to see it.')
 
     def _set_project(self, path):
         """Which file is this work's project (None: not saved yet). Shown in the window's title."""
@@ -2617,6 +2790,9 @@ class Studio(QMainWindow):
         self.settings.setValue('project_file', str(path) if path else '')
         name = f'{self.project_path.stem} - ' if path else ''
         self.setWindowTitle(f'{name}{APP_NAME} {APP_VERSION}')
+        shown = self.project_path.stem if path else 'New project'
+        shown = self.project_btn.fontMetrics().elidedText(shown, Qt.TextElideMode.ElideMiddle, 320)
+        self.project_btn.setText(shown.replace('&', '&&'))
         self.save_btn.setToolTip(f'Save to {self.project_path} (Ctrl+S)' if path else
                                  'Choose a name to save this project (Ctrl+S)')
 
@@ -2911,7 +3087,8 @@ class Studio(QMainWindow):
         btn.setCheckable(True)
         btn.setChecked(opened)
         btn.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
-        btn.setStyleSheet('QToolButton { border: none; font-weight: bold; }')
+        btn.setObjectName('fold')
+        btn.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         body.setVisible(opened)
 
         def flip(on):
@@ -3178,7 +3355,7 @@ class Studio(QMainWindow):
             return
         ver = bb.blender_version(self.blender)
         if ver:
-            QMessageBox.information(self, APP_NAME, f'Blender {ver} is working. Now try "Preview still".')
+            QMessageBox.information(self, APP_NAME, f'Blender {ver} is working. Now try "Render a still" under "Test".')
         else:
             QMessageBox.warning(self, APP_NAME, 'That Blender did not respond. Try reinstalling it from blender.org.')
 
@@ -3192,10 +3369,11 @@ class Studio(QMainWindow):
 
     # -------------------------------------------------------------- running
     def _busy(self, busy):
-        for w in (self.render_btn, self.still_btn, self.anim_btn, self.picture_btn, self.pic_btn2,
+        for w in (self.render_btn, self.render_btn2, self.still_btn, self.anim_btn, self.picture_btn, self.pic_btn2,
                   *self.blend_btns):
             w.setEnabled(not busy)
-        self.cancel_btn.setEnabled(busy)
+        self.cancel_btn.setVisible(busy)
+        self.progress.setVisible(busy)
 
     def _start(self, job, on_done, encode_opts=None):
         if not self._need_blender():
@@ -3615,7 +3793,7 @@ class Studio(QMainWindow):
         if d:
             self.output_dir = Path(d)
             self.settings.setValue('out_dir', d)
-            self.out_label.setText(d)
+            self.out_label.setText(d.replace('/', '\\').replace('\\', '\\\u200b'))
 
     def _open_output(self, folder=None):
         target = Path(folder or getattr(self, 'last_output', None) or self.output_dir)

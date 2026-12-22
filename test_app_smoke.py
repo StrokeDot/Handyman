@@ -5,11 +5,18 @@ import tempfile
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 os.environ['APPDATA'] = tempfile.mkdtemp()
+os.environ['MOTIONCRAFT_PROJECTS'] = tempfile.mkdtemp()
 
+from PySide6.QtCore import QSettings  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
+
+QSettings.setPath(QSettings.Format.IniFormat, QSettings.Scope.UserScope, tempfile.mkdtemp())
 
 import app  # noqa: E402
 from book_dialog import BookDialog  # noqa: E402
+
+# never the owner's real settings: QSettings(company, app) goes to the registry whatever the default format is
+app.QSettings = lambda org, name: QSettings(QSettings.Format.IniFormat, QSettings.Scope.UserScope, org, name)
 
 
 def main():
@@ -57,8 +64,24 @@ def main():
     assert w._cam()['move'] == 'push' and w._cam()['turn'] == 25
     w._apply_state(dict(w._state(), cam=dict(tilt=40, turn=-10, roll=5, lens=28, zoom=1.3, move='drift')))
     assert w._cam()['tilt'] == 40 and w._cam()['move'] == 'drift'
+    assert all(num.text() == f'{sl.value()}{unit}' for num, sl, unit in w._cam_numbers)
     job = w._job(w._values(), tempfile.mkdtemp())
     assert job['cam']['lens'] == 28
+    # the Scene tab: one thing selected at a time, with only its own settings shown
+    for key, box in (('left', w.hand_left_style), ('right', w.hand_skin), ('book', w.pos_x)):
+        w.scene_rows[key].click()
+        assert [k for k, b in w.scene_rows.items() if b.isChecked()] == [key]
+        assert box.isVisibleTo(w.side_tabs.widget(0))
+    assert not w.hand_skin.isVisibleTo(w.side_tabs.widget(0))
+    # Cancel and the progress bar are there only while Blender works
+    w._busy(True)
+    assert w.cancel_btn.isVisible() and not w.render_btn2.isEnabled() and not w.still_btn.isEnabled()
+    w._busy(False)
+    assert not w.cancel_btn.isVisible() and w.render_btn2.isEnabled() and w.still_btn.isEnabled()
+    w.settings_btn.click()
+    assert w.side.currentIndex() == 1
+    w.settings_btn.click()
+    assert w.side.currentIndex() == 0
     # Playback controls work whether or not this machine has OpenGL.
     w._refresh_live()
     if w.live is not None:
