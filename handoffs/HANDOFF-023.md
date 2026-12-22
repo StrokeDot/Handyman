@@ -8,7 +8,7 @@ Date: 2026-12-22 · Written by: HENRY II · Previous: HANDOFF-022
   everything in the same place, every feature kept, and MotionCraft keeps its own gold as the one accent colour.
 
 ## Current state
-- NOT PUSHED: 82d7b90 (branch fix/closeup-zoom-500). Nothing merged into main, APP_VERSION unchanged: no release.
+- Pushed on the owner's OK: 82d7b90 (branch fix/closeup-zoom-500). Nothing merged into main, APP_VERSION unchanged: no release.
 - Rebuilt with PyInstaller and installed to %LOCALAPPDATA%\Programs\MotionCraft (unins000.* kept). Backup:
   MotionCraft-0.31.0-backup-20261222-look beside it; to roll back, close MotionCraft and copy it back.
 - Not started by me. Owner to check the whole window, the four right tabs, the dialogs (book design, pictures and
