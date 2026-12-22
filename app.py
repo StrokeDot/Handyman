@@ -15,6 +15,49 @@ import time
 from datetime import datetime
 from pathlib import Path
 
+# HENRY II 2026-12-22: opening screen like Scriptoria's. When the app is started (not when
+# tests import this file), the window comes first and the program loads behind it.
+_INTRO = None
+
+
+def _open_intro():
+    global _INTRO
+    try:
+        from PySide6.QtCore import Qt as _Qt
+        from PySide6.QtWidgets import QApplication as _QApp
+        # The same start as main(): these must be set before the QApplication exists.
+        _QApp.setAttribute(_Qt.ApplicationAttribute.AA_ShareOpenGLContexts)
+        os.environ.setdefault('QTWEBENGINE_CHROMIUM_FLAGS', '--disable-gpu')
+        _QApp(sys.argv)
+        import intro
+        import paths as _paths
+        _INTRO = intro.Intro('MOTIONCRAFT', _paths.resource_dir() / 'assets' / 'icon.png', '#d9a54a')
+        _INTRO.start()
+
+        def load():
+            import importlib
+            for name in ('numpy', 'blender_bridge', 'book_model', 'camera_fit', 'encode', 'picture_finder',
+                         'picture_store', 'nav_ball', 'project_files', 'templates', 'updater', 'book_dialog',
+                         'journal_dialog', 'image_fit', 'framing_view', 'live_view', 'page_curl',
+                         'timeline_panel', 'clips', 'marked_slider'):
+                try:
+                    importlib.import_module(name)
+                except Exception:
+                    pass
+        _INTRO.wait(load)
+    except Exception:
+        try:
+            if _INTRO is not None:
+                _INTRO.close()
+        except Exception:
+            pass
+        _INTRO = None
+
+
+if __name__ == '__main__':
+    _open_intro()
+
+
 from PySide6.QtCore import QEventLoop, QSettings, QSize, QThread, QTimer, Qt, Signal
 from PySide6.QtGui import QColor, QIcon, QKeySequence, QPainter, QPixmap, QShortcut
 from PySide6.QtWidgets import (
@@ -3592,10 +3635,12 @@ def apply_theme(app):
 def main():
     # WebEngine and the OpenGL viewport can only coexist when they share GL contexts,
     # and this attribute must be set before the QApplication exists.
-    QApplication.setAttribute(Qt.ApplicationAttribute.AA_ShareOpenGLContexts)
-    # Software rendering keeps Chromium's GPU process from fighting the OpenGL viewport.
-    os.environ.setdefault('QTWEBENGINE_CHROMIUM_FLAGS', '--disable-gpu')
-    app = QApplication(sys.argv)
+    app = QApplication.instance()           # already made for the opening screen
+    if app is None:
+        QApplication.setAttribute(Qt.ApplicationAttribute.AA_ShareOpenGLContexts)
+        # Software rendering keeps Chromium's GPU process from fighting the OpenGL viewport.
+        os.environ.setdefault('QTWEBENGINE_CHROMIUM_FLAGS', '--disable-gpu')
+        app = QApplication(sys.argv)
     app.setApplicationName(APP_NAME)
     apply_theme(app)
     check = (paths.resource_dir() / 'assets' / 'check.svg').as_posix()
@@ -3610,6 +3655,8 @@ def main():
     w = Studio()
     w.resize(1440, 860)
     w.show()
+    if _INTRO is not None:
+        QTimer.singleShot(60, _INTRO.finish)
     sys.exit(app.exec())
 
 
