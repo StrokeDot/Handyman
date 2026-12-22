@@ -3653,8 +3653,9 @@ def main():
     except Exception:
         pass
     w = Studio()
-    w.resize(1440, 860)
-    w.show()
+    w.resize(1440, 860)                  # the size it returns to when un-maximized
+    w.showMaximized()                    # HENRY II 2026-12-22: opens full screen, like StrokeScribe
+    w.raise_(); w.activateWindow()
     if _INTRO is not None:
         QTimer.singleShot(60, _INTRO.finish)
     sys.exit(app.exec())

@@ -24,3 +24,9 @@ Date: 2026-12-22 · Written by: HENRY II · Previous: HANDOFF-021
 ## Checks
 - test_*.py: 226 passed, 1 failed (test_sheet_layout first_visible_right_sheet..., fails the same without this change).
 - Offscreen render of the finished intro: layout and glow right.
+
+## Later the same day
+- Owner: "make also the MotionCraft to open full screen". main() now calls showMaximized() (1440x860 stays as the
+  un-maximized size). Rebuilt and installed; backup MotionCraft-0.31.0-backup-20261222-maximized. Pushed.
+- Owner also wants the UI of MotionCraft and StrokeScribe to look better; MotionCraft "is very basic", so more
+  freedom there; StrokeScribe is "more refined already". Not started yet: planned for fresh sessions.
