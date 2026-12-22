@@ -65,7 +65,7 @@ from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QDialog, QDoubleSpinBox, QFileDialog, QFormLayout,
     QGroupBox, QHBoxLayout, QInputDialog, QLabel, QListWidget, QListWidgetItem, QMainWindow, QMenu,
     QGridLayout, QMessageBox, QProgressBar, QProgressDialog, QPushButton, QScrollArea, QSlider, QSpinBox,
-    QSplitter, QStackedWidget, QTabWidget, QVBoxLayout, QWidget,
+    QSplitter, QStackedWidget, QTabWidget, QVBoxLayout, QWidget, QFrame,
 )
 
 import blender_bridge as bb
@@ -110,32 +110,113 @@ from clips import (Clip, ClipTimeline, clip_from_dict, clip_to_dict, export_rang
 from marked_slider import MarkedSlider
 from version import APP_NAME, APP_VERSION, OLD_NAME
 
+# HENRY II 2026-12-22: StrokeScribe's calm graphite look (rounded panels on a darker window,
+# flat buttons, soft pill tabs), with MotionCraft's own gold kept as the one accent colour:
+# the main action, what is chosen, focus and sliders.
+C = dict(window='#101113', panel='#1A1B1E', raised='#26282C', raised_hover='#30333A', pressed='#22242A',
+         input='#222428', border='#33363C', border_strong='#4A4E57', text='#E6E7EA', muted='#A4A7AF',
+         dim='#6E727B', accent='#D08A2C', accent_hover='#E39A38', accent_text='#1B1206',
+         selection='#3A2E1E', gold='#E8C58A')
+C.update({k: (paths.resource_dir() / 'assets' / f'{k}.png').as_posix()
+          for k in ('spin_up', 'spin_down', 'spin_up_disabled', 'spin_down_disabled')})   # arrows from StrokeScribe
 APP_STYLE = """
-QGroupBox { font-weight: 600; font-size: 13px; border: 1px solid #3a3a42; border-radius: 8px;
-            margin-top: 14px; padding: 10px 8px 8px 8px; }
-QGroupBox::title { subcontrol-origin: margin; left: 10px; padding: 0 4px; color: #e8c58a; }
-QPushButton { padding: 6px 10px; border-radius: 6px; background: #34343c; border: 1px solid #4a4a54;
-              color: #e8e8ee; }
-QPushButton:hover { background: #3e3e48; border-color: #5c5c68; }
-QPushButton:pressed { background: #2c2c33; }
-QPushButton:disabled { color: #6c6c74; background: #2c2c32; border-color: #3a3a42; }
-QPushButton#primary { background: #d08a2c; color: #1b1206; font-weight: 700; font-size: 14px;
-                      padding: 8px 22px; border: none; }
-QPushButton#primary:hover { background: #e39a38; }
-QPushButton#primary:disabled { background: #5a4a33; color: #2a2015; }
-QPushButton#accent { background: #3b3326; border: 1px solid #8a6a3a; color: #f0d7a8; font-weight: 600;
-                     padding: 8px 10px; }
-QPushButton#accent:hover { background: #4a3f2e; }
-QPushButton#small { padding: 3px 8px; }
-QPushButton#tab { padding: 6px 16px; }
-QPushButton#tab:checked { background: #4a3f2e; border: 1px solid #8a6a3a; color: #f0d7a8; }
-QLabel#hint { color: #9a9aa3; }
-QLabel#busy { background: rgba(24, 24, 28, 235); color: #f2e8da; border: 1px solid #d08a2c;
-               border-radius: 10px; padding: 18px 30px; font-size: 15px; }
-QLabel#summary { color: #cfcfd6; font-weight: 600; }
-QTabWidget::pane { border: 1px solid #3a3a42; border-radius: 6px; }
-QTabBar::tab { padding: 7px 14px; }
-"""
+QMainWindow, QWidget#central {{ background: {window}; }}
+QFrame#topBar, QWidget#panel {{ background: {panel}; border: 0px; border-radius: 12px; }}
+QLabel {{ background: transparent; }}
+QGroupBox {{ font-weight: 700; font-size: 13px; color: {text}; border: 0px; border-top: 1px solid {border};
+            border-radius: 0px; margin-top: 18px; padding: 12px 2px 4px 2px; }}
+QGroupBox::title {{ subcontrol-origin: margin; left: 2px; padding: 0 4px 0 0; color: {text}; }}
+QGroupBox#step {{ border-top: 0px; margin-top: 14px; }}
+QGroupBox::indicator {{ width: 15px; height: 15px; }}
+QPushButton {{ padding: 7px 13px; border-radius: 8px; background: {raised}; border: 1px solid transparent;
+              color: {text}; font-weight: 500; }}
+QPushButton:hover {{ background: {raised_hover}; }}
+QPushButton:pressed {{ background: {pressed}; }}
+QPushButton:disabled {{ color: {dim}; background: {raised}; border-color: transparent; }}
+QPushButton:focus {{ border: 1px solid {accent}; }}
+QPushButton#primary {{ background: {accent}; color: {accent_text}; font-weight: 700; font-size: 14px;
+                      padding: 8px 22px; border: none; }}
+QPushButton#primary:hover {{ background: {accent_hover}; }}
+QPushButton#primary:disabled {{ background: {raised}; color: {dim}; }}
+QPushButton#accent {{ background: {raised}; border: 1px solid {border_strong}; color: {gold}; font-weight: 600;
+                     padding: 8px 12px; }}
+QPushButton#accent:hover {{ background: {raised_hover}; border-color: {accent}; }}
+QPushButton#accent:disabled {{ color: {dim}; border-color: {border}; }}
+QPushButton#small {{ padding: 4px 9px; }}
+QPushButton#tab {{ padding: 6px 14px; background: transparent; color: {muted}; font-weight: 600; }}
+QPushButton#tab:hover {{ background: {raised}; color: {text}; }}
+QPushButton#tab:checked {{ background: {selection}; border: 1px solid {accent}; color: {text}; }}
+QPushButton:checked {{ background: {selection}; border-color: {accent}; }}
+QToolButton {{ background: {raised}; color: {text}; border: 1px solid transparent; border-radius: 8px; padding: 5px 9px; }}
+QToolButton:hover {{ background: {raised_hover}; }}
+QToolButton:checked {{ background: {selection}; border-color: {accent}; }}
+QLabel#hint {{ color: {muted}; }}
+QLabel#busy {{ background: rgba(16, 17, 19, 235); color: #f2e8da; border: 1px solid {accent};
+               border-radius: 12px; padding: 18px 30px; font-size: 15px; }}
+QLabel#summary {{ color: {muted}; font-weight: 600; }}
+QComboBox, QSpinBox, QDoubleSpinBox, QLineEdit, QPlainTextEdit, QTextEdit, QListWidget, QTreeWidget, QTableWidget {{
+    background: {input}; color: {text}; border: 1px solid transparent; border-radius: 8px; padding: 4px 8px;
+    selection-background-color: {selection}; selection-color: {text}; }}
+QComboBox:hover, QSpinBox:hover, QDoubleSpinBox:hover, QLineEdit:hover {{ border-color: {border_strong}; }}
+QComboBox:focus, QSpinBox:focus, QDoubleSpinBox:focus, QLineEdit:focus, QPlainTextEdit:focus, QTextEdit:focus,
+QListWidget:focus {{ border: 1px solid {accent}; }}
+QComboBox:disabled, QSpinBox:disabled, QDoubleSpinBox:disabled, QLineEdit:disabled {{ color: {dim}; background: transparent; }}
+QComboBox::drop-down {{ border: 0px; width: 22px; }}
+QComboBox::down-arrow {{ image: url("{spin_down}"); width: 10px; height: 6px; }}
+QComboBox::down-arrow:disabled {{ image: url("{spin_down_disabled}"); }}
+QAbstractSpinBox {{ padding-right: 22px; }}
+QAbstractSpinBox::up-button {{ subcontrol-origin: border; subcontrol-position: top right; border-top-right-radius: 8px; }}
+QAbstractSpinBox::down-button {{ subcontrol-origin: border; subcontrol-position: bottom right; border-bottom-right-radius: 8px; }}
+QAbstractSpinBox::up-arrow {{ image: url("{spin_up}"); width: 10px; height: 6px; }}
+QAbstractSpinBox::down-arrow {{ image: url("{spin_down}"); width: 10px; height: 6px; }}
+QAbstractSpinBox::up-arrow:disabled, QAbstractSpinBox::up-arrow:off {{ image: url("{spin_up_disabled}"); }}
+QAbstractSpinBox::down-arrow:disabled, QAbstractSpinBox::down-arrow:off {{ image: url("{spin_down_disabled}"); }}
+QComboBox QAbstractItemView {{ background: {panel}; color: {text}; border: 1px solid {border_strong}; padding: 4px;
+    selection-background-color: {selection}; selection-color: {text}; outline: 0px; }}
+QAbstractSpinBox::up-button, QAbstractSpinBox::down-button {{ background: transparent; border: 0px; width: 18px; }}
+QAbstractSpinBox::up-button:hover, QAbstractSpinBox::down-button:hover {{ background: {raised_hover}; }}
+QListWidget {{ outline: 0px; }}
+QListWidget::item {{ padding: 4px; border-radius: 8px; border: 1px solid transparent; }}
+QListWidget::item:hover {{ background: {raised}; }}
+QListWidget::item:selected {{ background: {selection}; border: 1px solid {accent}; color: {text}; }}
+QTabWidget::pane {{ border: 0px; background: {panel}; }}
+QTabWidget#sideTabs {{ background: {panel}; border-radius: 12px; }}
+QTabBar {{ qproperty-drawBase: 0; }}
+QTabBar::tab {{ background: transparent; color: {muted}; padding: 7px 13px; margin: 6px 2px 4px 2px;
+               border: 0px; border-radius: 8px; font-weight: 600; }}
+QTabBar::tab:hover {{ color: {text}; background: {raised}; }}
+QTabBar::tab:selected {{ color: {text}; background: {raised}; }}
+QScrollArea {{ background: transparent; border: 0px; }}
+QScrollArea > QWidget > QWidget {{ background: {panel}; }}
+QScrollBar:vertical {{ width: 10px; background: transparent; margin: 3px; }}
+QScrollBar::handle:vertical {{ background: {border_strong}; border-radius: 4px; min-height: 32px; }}
+QScrollBar::handle:vertical:hover {{ background: {muted}; }}
+QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{ height: 0px; }}
+QScrollBar::add-page, QScrollBar::sub-page {{ background: transparent; }}
+QScrollBar:horizontal {{ height: 10px; background: transparent; margin: 3px; }}
+QScrollBar::handle:horizontal {{ background: {border_strong}; border-radius: 4px; min-width: 32px; }}
+QScrollBar::handle:horizontal:hover {{ background: {muted}; }}
+QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal {{ width: 0px; }}
+QSlider::groove:horizontal {{ background: {border}; height: 4px; border-radius: 2px; }}
+QSlider::sub-page:horizontal {{ background: {accent}; border-radius: 2px; }}
+QSlider::handle:horizontal {{ background: {accent}; width: 14px; margin: -5px 0; border-radius: 7px; }}
+QSlider::handle:horizontal:hover {{ background: {accent_hover}; }}
+QSlider::sub-page:horizontal:disabled, QSlider::handle:horizontal:disabled {{ background: {border_strong}; }}
+QProgressBar {{ border: 0px; border-radius: 6px; background: {input}; color: {text}; text-align: center;
+               min-height: 14px; max-height: 14px; font-size: 10px; }}
+QProgressBar::chunk {{ background: {accent}; border-radius: 6px; }}
+QSplitter::handle {{ background: {window}; }}
+QSplitter::handle:horizontal {{ width: 8px; }}
+QSplitter::handle:vertical {{ height: 8px; }}
+QSplitter::handle:hover {{ background: {accent}; }}
+QMenu {{ background: {panel}; color: {text}; border: 1px solid {border_strong}; border-radius: 8px; padding: 6px; }}
+QMenu::item {{ padding: 7px 20px; border-radius: 7px; }}
+QMenu::item:selected {{ background: {selection}; }}
+QMenu::item:disabled {{ color: {dim}; }}
+QMenu::separator {{ height: 1px; background: {border}; margin: 4px 8px; }}
+QToolTip {{ background: #2C2C2C; color: {text}; border: 1px solid {border_strong}; border-radius: 8px; padding: 7px; }}
+QDialog, QMessageBox {{ background: {panel}; }}
+""".format(**C)
 
 
 RESOLUTIONS = {'1920 × 1080 (Full HD)': (1920, 1080), '2560 × 1440 (2K)': (2560, 1440),
@@ -432,12 +513,16 @@ class Studio(QMainWindow):
         central.setObjectName('central')
         self.setCentralWidget(central)
         outer = QVBoxLayout(central)
-        outer.setContentsMargins(10, 8, 10, 8)
+        outer.setContentsMargins(10, 10, 10, 10)
         outer.setSpacing(8)
         self.setStyleSheet(APP_STYLE)
 
         # ---- top bar ------------------------------------------------------------------
-        top = QHBoxLayout()
+        top_bar = QFrame()
+        top_bar.setObjectName('topBar')
+        top = QHBoxLayout(top_bar)
+        top.setContentsMargins(10, 8, 10, 8)
+        top.setSpacing(6)
         b = QPushButton('New book')
         b.setToolTip('Start fresh with the Leather Journal (your pages list is cleared)')
         b.clicked.connect(self._new_leather_book)
@@ -470,17 +555,17 @@ class Studio(QMainWindow):
         self.open_btn = QPushButton('Open video folder')
         self.open_btn.clicked.connect(lambda: self._open_output())
         top.addWidget(self.open_btn)
-        outer.addLayout(top)
+        outer.addWidget(top_bar)
 
         root = QSplitter()
         outer.addWidget(root, 1)
 
         # ---- left: 1 Book, 2 Pages ----------------------------------------------------
-        left = QWidget()
+        left = self._panel()
         lv = QVBoxLayout(left)
-        lv.setContentsMargins(0, 0, 0, 0)
+        lv.setContentsMargins(12, 2, 12, 12)
 
-        bookbox = QGroupBox('1  Your book')
+        bookbox = QGroupBox('1 · Your book')
         bl = QVBoxLayout(bookbox)
         self.book_combo = QComboBox()
         self.book_combo.setToolTip('Which book design to use')
@@ -533,7 +618,7 @@ class Studio(QMainWindow):
         bl.addWidget(self.blend_row)
         lv.addWidget(bookbox)
 
-        pagebox = QGroupBox('2  Pages')
+        pagebox = QGroupBox('2 · Pages')
         pl = QVBoxLayout(pagebox)
         self.pages = QListWidget()          # the pages themselves (the data); shown below as open spreads
         self.pages.setVisible(False)
@@ -627,14 +712,14 @@ class Studio(QMainWindow):
         root.addWidget(left)
 
         # ---- centre: preview ----------------------------------------------------------
-        mid = QWidget()
+        mid = self._panel()
         mv = QVBoxLayout(mid)
-        mv.setContentsMargins(0, 0, 0, 0)
+        mv.setContentsMargins(12, 12, 12, 10)
         self.preview = QLabel('Press "Render a still" to see your book as the final video will look.\n'
                               'The checkerboard means transparent.')
         self.preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.preview.setMinimumSize(560, 320)
-        self.preview.setStyleSheet('background:#26262b;color:#aaa;border-radius:6px')
+        self.preview.setStyleSheet('background:#26262b;color:#A4A7AF;border-radius:10px')
         self.views = QStackedWidget()
         self.live = LiveView() if (LiveView is not None and GL_IMPORT_ERROR is None) else None
         self.framing = self.live or FramingView()
@@ -655,6 +740,7 @@ class Studio(QMainWindow):
             row.addWidget(b)
         self.true_btn = QPushButton('True shape')
         self.true_btn.setCheckable(True)
+        self.true_btn.setObjectName('tab')
         self.true_btn.setToolTip('Look at the book flat from straight above, with no perspective: its real '
                                  'proportions. Only for checking the shape - the video still uses your camera.')
         self.true_btn.toggled.connect(self._true_shape)
@@ -743,6 +829,8 @@ class Studio(QMainWindow):
 
         # ---- right: tabs ------------------------------------------------------------------
         tabs = QTabWidget()
+        tabs.setObjectName('sideTabs')
+        tabs.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         self.side_tabs = tabs
 
         # Camera tab
@@ -1084,6 +1172,14 @@ class Studio(QMainWindow):
 
         for w in (self.turn_s, self.pause_s, self.start_s, self.end_s, self.open_s):
             w.valueChanged.connect(self._update_summary)
+
+    @staticmethod
+    def _panel():
+        """A rounded panel on the darker window, like StrokeScribe's side panels."""
+        w = QWidget()
+        w.setObjectName('panel')
+        w.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        return w
 
     def _scrolled(self, widget):
         s = QScrollArea()
@@ -3619,12 +3715,12 @@ def apply_theme(app):
     from PySide6.QtGui import QPalette
     app.setStyle('Fusion')
     p = QPalette()
-    for role, col in ((QPalette.ColorRole.Window, '#1f1f24'), (QPalette.ColorRole.WindowText, '#e6e6ec'),
-                      (QPalette.ColorRole.Base, '#26262c'), (QPalette.ColorRole.AlternateBase, '#2c2c33'),
-                      (QPalette.ColorRole.Text, '#e6e6ec'), (QPalette.ColorRole.Button, '#34343c'),
-                      (QPalette.ColorRole.ButtonText, '#e8e8ee'), (QPalette.ColorRole.Highlight, '#b8772a'),
-                      (QPalette.ColorRole.HighlightedText, '#ffffff'), (QPalette.ColorRole.ToolTipBase, '#2c2c33'),
-                      (QPalette.ColorRole.ToolTipText, '#e6e6ec'), (QPalette.ColorRole.PlaceholderText, '#8a8a92')):
+    for role, col in ((QPalette.ColorRole.Window, '#1A1B1E'), (QPalette.ColorRole.WindowText, '#E6E7EA'),
+                      (QPalette.ColorRole.Base, '#222428'), (QPalette.ColorRole.AlternateBase, '#26282C'),
+                      (QPalette.ColorRole.Text, '#E6E7EA'), (QPalette.ColorRole.Button, '#26282C'),
+                      (QPalette.ColorRole.ButtonText, '#E6E7EA'), (QPalette.ColorRole.Highlight, '#D08A2C'),
+                      (QPalette.ColorRole.HighlightedText, '#ffffff'), (QPalette.ColorRole.ToolTipBase, '#2C2C2C'),
+                      (QPalette.ColorRole.ToolTipText, '#E6E7EA'), (QPalette.ColorRole.PlaceholderText, '#6E727B')):
         p.setColor(role, QColor(col))
     p.setColor(QPalette.ColorGroup.Disabled, QPalette.ColorRole.Text, QColor('#6c6c74'))
     p.setColor(QPalette.ColorGroup.Disabled, QPalette.ColorRole.ButtonText, QColor('#6c6c74'))
@@ -3645,9 +3741,11 @@ def main():
     apply_theme(app)
     check = (paths.resource_dir() / 'assets' / 'check.svg').as_posix()
     app.setStyleSheet(
-        'QCheckBox::indicator{width:15px;height:15px;border:1px solid #8a8a92;border-radius:3px;background:#2a2a30}'
-        'QCheckBox::indicator:hover{border-color:#c0c0c8}'
-        f'QCheckBox::indicator:checked{{background:#2f7de1;border-color:#2f7de1;image:url("{check}")}}')
+        'QCheckBox{spacing:8px}'
+        'QCheckBox::indicator{width:15px;height:15px;border:1px solid #7A7E88;border-radius:5px;background:#222428}'
+        'QCheckBox::indicator:hover{border-color:#A4A7AF}'
+        f'QCheckBox::indicator:checked{{background:#D08A2C;border-color:#D08A2C;image:url("{check}")}}'
+        'QCheckBox::indicator:disabled{border-color:#33363C;background:#1A1B1E}')
     try:
         paths.remove_old_install()
     except Exception:
