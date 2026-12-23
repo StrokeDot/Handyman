@@ -17,16 +17,16 @@ import sys
 import threading
 import time
 
-from PySide6.QtCore import QEasingCurve, QEventLoop, QPointF, QRect, QRectF, Qt, QTimer, QVariantAnimation
+from PySide6.QtCore import QEventLoop, QPointF, QRect, QRectF, Qt, QTimer
 from PySide6.QtGui import (QColor, QFont, QFontMetricsF, QGuiApplication, QImage, QLinearGradient, QPainter, QPainterPath,
-                           QPen, QPixmap, QPolygonF, QRadialGradient, QRegion)
+                           QPen, QPixmap, QPolygonF, QRadialGradient, QRegion, QTransform)
 from PySide6.QtWidgets import QWidget
 
 BACKGROUND = QColor('#0d0b09')
 TEXT = QColor('#f5f5f7')
-STORY_MS = 1750          # the logo is drawn and the name rises
+STORY_MS = 2800          # the logo is drawn and the name rises
 OPEN_MS = 760            # the screen opens onto the program
-LONGEST_WAIT = 2.6       # never wait longer than this for the story itself
+LONGEST_WAIT = 3.6       # never wait longer than this for the story itself
 BAND = 480               # height of the strip in the middle where the story plays
 STAGE = 640              # the story is drawn for a screen this high and grows with the real one
 
@@ -116,6 +116,15 @@ GOLD, PALE, PAPER, LEATHER = QColor('#e9b85c'), QColor('#fff0c8'), QColor('#f3e8
 LEAVES = 6
 
 
+# The book in the logo picture: where the drawn book's own directions and middle must end up on it.
+IN_LOGO = (0.649, -0.188, 0.268, 0.589, -1.0, 5.4)
+RESTING = 0.225                  # the raised page of the logo: how far that leaf has turned
+# The streak of light in the logo, measured on the picture (1000 parts).
+STREAK = [((x - 500) * LOGO / 1000, (y - 500) * LOGO / 1000) for x, y in
+          ((655, 246), (700, 240), (742, 256), (762, 300), (752, 345), (725, 392), (685, 437), (640, 478), (585, 522),
+           (520, 560), (445, 590), (370, 605))]
+
+
 def _leaf(turn, lift):
     """One leaf, 0 = lying right, 1 = lying left; in between it stands up and bends."""
     a = turn * math.pi
@@ -129,17 +138,23 @@ def _leaf(turn, lift):
     return path, out_x
 
 
-def _book(p, t, alpha):
+def _book(p, t):
     p.save()
-    p.setOpacity(alpha)
-    p.rotate(TILT)
-    # it unfolds from its spine where the light arrives, and shrinks to the size it has in the logo
-    grow = ease_out(part(t, 0.15, 0.32))
-    size = 1 - 0.20 * ease_in_out(part(t, 0.58, 0.76))
-    p.scale(size * (0.05 + 0.95 * grow), size)
+    # it unfolds from its spine where the light arrives, then lies down exactly on the book of the logo
+    grow, lie = ease_out(part(t, 0.10, 0.25)), ease_in_out(part(t, 0.46, 0.72))
+    turned = math.radians(TILT)
+    first = (math.cos(turned), math.sin(turned), -math.sin(turned), math.cos(turned), 0.0, 0.0)
+    now = [a + (b - a) * lie for a, b in zip(first, IN_LOGO)]
+    p.setTransform(QTransform(*now), True)
+    p.scale(0.05 + 0.95 * grow, 1)
     p.setPen(Qt.PenStyle.NoPen)
     p.setBrush(tint(LEATHER, grow))
     p.drawRoundedRect(QRectF(-PAGE_W - 7, -PAGE_H / 2 - 6, PAGE_W * 2 + 14, PAGE_H + 13), 6, 6)
+    p.setBrush(tint('#c79a4e', grow * lie))
+    for sx in (-1, 1):
+        for sy in (-1, 1):
+            x, y = sx * (PAGE_W + 7), sy * (PAGE_H / 2 + 6.5)
+            p.drawPolygon(QPolygonF([QPointF(x, y), QPointF(x - sx * 17, y), QPointF(x, y - sy * 17)]))
     for side in (0.0, 1.0):
         path, out_x = _leaf(side, 0)
         paper = QLinearGradient(0, 0, out_x, 0)
@@ -151,16 +166,19 @@ def _book(p, t, alpha):
     # the leaves fly over, each a little faster: the motion is the story
     turning = []
     for i in range(LEAVES):
-        start = 0.27 + 0.052 * i
+        start = 0.21 + 0.058 * i
         k = ease_in_out(part(t, start, start + 0.22 - 0.012 * i))
         if 0 < k < 1:
             turning.append(k)
+    last = RESTING * ease_in_out(part(t, 0.52, 0.74))       # this one stays up, as in the logo
+    if last > 0:
+        turning.append(last)
     for k in sorted(turning, key=lambda v: -abs(v - 0.5)):
         for ghost in (3, 2, 1):                      # the blur a fast page leaves behind
-            path, _x = _leaf(max(0.0, k - ghost * 0.045), 66)
+            path, _x = _leaf(max(0.0, k - ghost * 0.045 * (k != last)), 66 - 10 * (k == last))
             p.setBrush(tint(PALE, 0.09))
             p.drawPath(path)
-        path, out_x = _leaf(k, 66)
+        path, out_x = _leaf(k, 66 - 10 * (k == last))
         paper = QLinearGradient(0, 0, out_x or 1, 0)
         paper.setColorAt(0, QColor('#a8936c'))
         paper.setColorAt(0.5, PAPER if k > 0.5 else QColor('#fffaf0'))
@@ -172,56 +190,67 @@ def _book(p, t, alpha):
     p.restore()
 
 
-def _orbit(share, width):
-    """The way of the light: in from the right, then around the book like the ring in the logo."""
-    if share < 0.32:
-        k = share / 0.32
-        return QPointF((width / 2 + 40) * (1 - k) + 100 * k, -150 * math.sin(k * math.pi * 0.5) + 74 * (k ** 2))
-    a = -0.65 + (share - 0.32) / 0.68 * math.pi * 2.35
-    x, y = 126 * math.cos(a), 58 * math.sin(a)
+def _flight(width):
+    """The way of the light: in from the right, once around the book, then along the streak of the logo."""
+    points = []
+    for i in range(40):
+        k = i / 40
+        points.append(((width / 2 + 40) * (1 - k) + 100 * k, -150 * math.sin(k * math.pi * 0.5) + 74 * k ** 2))
     tilt = math.radians(-32)
-    x, y = x * math.cos(tilt) - y * math.sin(tilt), x * math.sin(tilt) + y * math.cos(tilt)
-    blend = min(1.0, (share - 0.32) / 0.12)
-    return QPointF(100 * (1 - blend) + x * blend, -76 * (1 - blend) + y * blend)
+    for i in range(121):
+        k = i / 120
+        a = -0.65 + k * (2 * math.pi - 0.186)
+        far = 1 - 0.33 * ease_in_out(part(k, 0.45, 1.0))
+        x, y = 126 * far * math.cos(a), 58 * far * math.sin(a)
+        x, y = x * math.cos(tilt) - y * math.sin(tilt), x * math.sin(tilt) + y * math.cos(tilt)
+        blend = ease_in_out(part(k, 0.0, 0.2))
+        points.append((100 * (1 - blend) + x * blend, -76 * (1 - blend) + y * blend))
+    # a soft curve through the measured points
+    way = [points[-1]] + STREAK + [STREAK[-1]]
+    for a, b, c, d in zip(way, way[1:], way[2:], way[3:]):
+        for i in range(8):
+            k = i / 8
+            points.append(tuple(0.5 * (2 * q + (r - o) * k + (2 * o - 5 * q + 4 * r - s) * k * k + (3 * q - o - 3 * r + s) * k ** 3)
+                                for o, q, r, s in zip(a, b, c, d)))
+    return Line(points)
 
 
 def story(p, intro, t, centre):
     """0..1: a gold light flies in and opens the book, the leaves race over, the light seals the logo."""
+    if not hasattr(intro, 'flight') or intro.flight_for != intro.wide:
+        intro.flight, intro.flight_for = _flight(intro.wide), intro.wide
     middle = QPointF(centre.x(), centre.y() - 58)
-    snap = part(t, 0.68, 0.86)
+    seal = part(t, 0.68, 0.86)
     p.save()
     p.translate(middle)
+    swell = 1 + 0.035 * math.sin(math.pi * part(t, 0.70, 0.94)) ** 2      # book and logo breathe as one
+    p.scale(swell, swell)
     if t > 0.1:
         light(p, QPointF(0, 0), 210, intro.accent, 0.08 * part(t, 0.1, 0.4))
-    if snap < 1 and t > 0.15:
-        _book(p, t, 1 - part(snap, 0.25, 0.6))
-    if snap > 0 and not intro.logo.isNull():
-        size = LOGO * (0.90 + 0.10 * spring(snap))
-        p.setOpacity(ease_out(part(snap, 0.0, 0.4)))
-        p.drawPixmap(QRectF(-size / 2, -size / 2, size, size), intro.logo, QRectF(intro.logo.rect()))
+    # The drawn book lies exactly on the book of the logo, so the picture can grow in over it:
+    # nothing jumps and nothing turns see-through in between.
+    if seal < 1 or intro.logo.isNull():
+        _book(p, t)
+    if seal > 0 and not intro.logo.isNull():
+        p.setOpacity(ease_open(seal))
+        p.drawPixmap(QRectF(-LOGO / 2, -LOGO / 2, LOGO, LOGO), intro.logo, QRectF(intro.logo.rect()))
         p.setOpacity(1)
     # the light and its trail
-    head = 0.32 * ease_out(part(t, 0.0, 0.20)) + 0.68 * ease_in_out(part(t, 0.14, 0.80))
-    gone = part(t, 0.72, 0.88)
-    if gone < 1:
-        last = None
-        for i in range(34, -1, -1):
-            share = head - i * 0.0085
-            if share <= 0:
-                continue
-            q = _orbit(share, intro.wide)
-            if last is not None:
-                k = 1 - i / 34
-                p.setPen(QPen(tint(GOLD if k < 0.8 else PALE, k * k * (1 - gone)), 0.8 + 3.4 * k, Qt.PenStyle.SolidLine,
-                              Qt.PenCapStyle.RoundCap))
-                p.drawLine(last, q)
-            last = q
-        if last is not None:
-            light(p, last, 52, GOLD, 0.6 * (1 - gone))
+    head = 0.40 * ease_out(part(t, 0.0, 0.18)) + 0.60 * ease_in_out(part(t, 0.10, 0.88))
+    gone = part(t, 0.82, 0.94)
+    if 0 < t and gone < 1:
+        trail = intro.flight.cut(max(0.0, head - 0.20), head)
+        for i in range(len(trail) - 1):
+            k = (i + 1) / len(trail)
+            p.setPen(QPen(tint(GOLD if k < 0.8 else PALE, k * k * (1 - gone)), 0.8 + 3.4 * k, Qt.PenStyle.SolidLine,
+                          Qt.PenCapStyle.RoundCap))
+            p.drawLine(trail[i], trail[i + 1])
+        if trail:
+            light(p, trail[-1], 52, GOLD, 0.6 * (1 - gone))
             p.setBrush(tint('#fffbe9', 1 - gone))
-            p.drawEllipse(last, 3.6, 3.6)
+            p.drawEllipse(trail[-1], 3.6, 3.6)
     p.restore()
-    rising_name(p, intro.name, intro.font_, centre.x(), centre.y() + 118, part(t, 0.70, 1.0), TEXT)
+    rising_name(p, intro.name, intro.font_, centre.x(), centre.y() + 118, part(t, 0.76, 1.0), TEXT)
 
 
 def _fold(intro, t):
@@ -286,6 +315,28 @@ def animations_on():
         return True
 
 
+class Clock(QTimer):
+    """0 to 1 in `ms`. 15 ms and precise: 16 skips pictures at Windows' own 15.6 ms tick."""
+    def __init__(self, parent, ms, moved, done=None):
+        super().__init__(parent)
+        self.setTimerType(Qt.TimerType.PreciseTimer)
+        self.setInterval(15)
+        self.ms, self.moved, self.done, self.began = ms, moved, done, 0.0
+        self.timeout.connect(self._tick)
+
+    def start(self):
+        self.began = time.perf_counter()
+        super().start()
+
+    def _tick(self):
+        now = min(1.0, (time.perf_counter() - self.began) * 1000 / self.ms)
+        if now >= 1.0:
+            self.stop()
+        self.moved(now)
+        if now >= 1.0 and self.done is not None:
+            self.done()
+
+
 class Intro(QWidget):
     def __init__(self, name, logo_path, accent):
         super().__init__(None, Qt.WindowType.SplashScreen | Qt.WindowType.FramelessWindowHint
@@ -305,11 +356,7 @@ class Intro(QWidget):
         self.progress = 0.0 if self.motion else 1.0
         self.opened = 0.0
         self._finished = False
-        self.anim = QVariantAnimation(self)
-        self.anim.setStartValue(0.0)
-        self.anim.setEndValue(1.0)
-        self.anim.setDuration(STORY_MS)
-        self.anim.valueChanged.connect(self._moved)
+        self.anim = Clock(self, STORY_MS, self._moved)
 
     def start(self):
         screen = QGuiApplication.primaryScreen()
@@ -385,14 +432,9 @@ class Intro(QWidget):
         if self._finished:
             return
         self._finished = True
-        end = QVariantAnimation(self)
-        end.setStartValue(0.0)
-        end.setEndValue(1.0)
-        end.setDuration(OPEN_MS if self.motion else 280)
-        end.setEasingCurve(QEasingCurve.Type.Linear)
-        end.valueChanged.connect(self._opening if self.motion else lambda v: self.setWindowOpacity(1 - float(v)))
-        end.finished.connect(self.close)
-        end.start()
+        self.end = Clock(self, OPEN_MS if self.motion else 280,
+                         self._opening if self.motion else lambda v: self.setWindowOpacity(1 - v), self.close)
+        self.end.start()
 
     def _opening(self, value):
         self.opened = float(value)
