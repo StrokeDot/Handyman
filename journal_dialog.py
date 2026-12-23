@@ -1,8 +1,9 @@
 """Journal design: swap every image of a journal-engine book (covers, spine, paper).
 
-Each image must have the exact pixel size the template asks for, so a new cover always lands
-on the book the same way the original did. Wrong sizes are refused with the size needed.
+Each picture is cropped, from its original, to the shape of its place on the book (image_fit), and
+cropped again when the book's size changes. Ready-made sizes: resources/book_types.json.
 """
+import json
 import os
 import shutil
 import subprocess
@@ -16,7 +17,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, 
 
 import paths
 import templates
-from image_fit import ImageFitDialog, render as fit_render, save_adjusted
+from image_fit import CROP, ImageFitDialog, cropped, load_image, render as fit_render, size_of
 
 # field, caption, file name in the bundled template, what to know when making it
 SLOTS = [
@@ -29,7 +30,7 @@ SLOTS = [
     ('back_interior_image', 'Back cover · inside', 'back_in.png',
      'Under the last page. Left edge = spine side.'),
     ('spine_exterior_image', 'Spine', 'spine.png',
-     'Drawn wide; it is wrapped around the rounded spine. Top of image = top of book.'),
+     'Your picture is cropped to the narrow spine. Top of image = top of book.'),
     ('leather_image', 'Leather (cover edges, inside of spine)', 'leather.png',
      'A plain leather texture.'),
     ('joint_image', 'Hinge strip', 'joint.png',
@@ -41,14 +42,15 @@ SLOTS = [
 ]
 THUMB = 56
 
-# Page size presets (width x height of a page, cm). Only the shape matters on screen: the
-# camera frames the whole book either way.
-SIZE_PRESETS = [('Leather Journal (as shipped)', 15.0, 21.48), ('A5 notebook', 14.8, 21.0),
-                ('Pocket notebook', 9.0, 14.0), ('Tall and narrow', 11.0, 21.0), ('Square', 18.0, 18.0),
-                ('Wide (landscape)', 21.0, 15.0)]
-RESHAPE = {'Stretch them to the new shape': 'stretch',
-           'Crop them to fill (centred)': 'fill',
-           'Let me adjust each one': 'each'}
+OWN_SIZES = 'My own sizes'
+
+
+def book_types():
+    """The ready-made book types, with their real sizes."""
+    path = paths.resource_dir() / 'resources' / 'book_types.json'
+    return json.loads(path.read_text(encoding='utf-8'))['types']
+
+
 COVER_EXTRA = 0.17          # a cover is this much taller than its page (page width = 1), see journal_geom
 COVER_W = 1.08
 PAGE_FIELDS = ('page', 'paper_odd_image', 'paper_even_image', 'paper_image', 'joint_image')
@@ -90,11 +92,6 @@ def journal_cover(book):
     return c if c else (COVER_W, a + COVER_EXTRA)
 
 
-def image_size(path):
-    img = QImage(str(path)) if path else QImage()
-    return None if img.isNull() else (img.width(), img.height())
-
-
 class ShapePreview(QWidget):
     """The closed book and the open spread drawn to scale with the new shape; the dashed gold
     outline is the shape the book has now."""
@@ -103,24 +100,25 @@ class ShapePreview(QWidget):
         super().__init__()
         self.setMinimumHeight(250)
         self.old = self.new = _shape(1.4318)
-        self.mode = 'stretch'
         self.images = {}            # field -> QImage
+        self.crops = {}             # field -> its crop; without one the picture has the shape already
         self._cache = {}
 
-    def set_state(self, images, old, new, mode):
-        self.images, self.old, self.new = images, _shape(old), _shape(new)
-        self.mode = 'stretch' if mode == 'each' else mode
+    def set_state(self, images, old, new, crops):
+        self.images, self.old, self.new, self.crops = images, _shape(old), _shape(new), crops
         self.update()
 
     def _fitted(self, field, w, h):
         img = self.images.get(field)
         if img is None or img.isNull() or w < 2 or h < 2:
             return None
-        key = (field, img.cacheKey(), int(w), int(h), self.mode)
+        crop = self.crops.get(field) or {'mode': 'stretch'}
+        key = (field, img.cacheKey(), int(w), int(h), str(crop))
         if key not in self._cache:
             if len(self._cache) > 30:
                 self._cache.clear()
-            self._cache[key] = fit_render(img, (int(w), int(h)), self.mode)
+            self._cache[key] = fit_render(img, (int(w), int(h)), crop['mode'], crop.get('zoom', 1.0),
+                                          crop.get('off', (0.0, 0.0)))
         return self._cache[key]
 
     def _draw(self, p, field, rect, fallback):
@@ -196,18 +194,6 @@ def required_size(book, field):
     return (int(s[0]), int(s[1])) if s else None
 
 
-def check_size(book, field, path):
-    """None if the image fits the slot, else a message saying what size is needed."""
-    img = QImage(str(path))
-    if img.isNull():
-        return f'{Path(path).name} could not be opened as an image.'
-    need = required_size(book, field)
-    if need and (img.width(), img.height()) != need:
-        return (f'{Path(path).name} is {img.width()} × {img.height()} px.\n'
-                f'This image must be exactly {need[0]} × {need[1]} px.')
-    return None
-
-
 def bundled_original(field):
     name = next((f for fl, _, f, _ in SLOTS if fl == field), None)
     p = paths.resource_dir() / 'resources' / 'books' / 'leather-journal' / name if name else None
@@ -231,7 +217,10 @@ class JournalDialog(QDialog):
         self.setWindowTitle('Change book design')
         self.setMinimumWidth(900)
         self.book = dict(book)
-        self.new_images = {}            # field -> source path chosen in this dialog
+        self.new_images = {}            # field -> the finished picture for a place that changed
+        # field -> {'file': the original picture, 'mode', 'zoom', 'off'}
+        self.crops = {f: dict({**CROP, **c}, file=str(Path(book.get('folder') or '') / Path(c['file']).name))
+                      for f, c in (book.get('image_crops') or {}).items() if c.get('file')}
         self.sources = dict(book.get('image_sources') or {})     # field -> the file it was chosen from
         self._thumbs, self._names = {}, {}
         lay = QVBoxLayout(self)
@@ -254,6 +243,13 @@ class JournalDialog(QDialog):
         f = QFormLayout(g)
         self.name = QLineEdit(book['name'])
         f.addRow('Template name', self.name)
+        self.types = book_types()
+        self.type = QComboBox()
+        self.type.addItems([t['name'] for t in self.types] + [OWN_SIZES])
+        self.type.setToolTip('Sets the page, the cover, the thickness and the strap to a real book of that type.\n'
+                             'You can change every size below afterwards.')
+        self.type.activated.connect(self._type_chosen)
+        f.addRow('Book type', self.type)
         self.kind = QComboBox()
         self.kind.addItem('Book', 'book')
         self.kind.addItem('Journal (a diary)', 'journal')
@@ -273,10 +269,6 @@ class JournalDialog(QDialog):
         g = QGroupBox('Size and shape')
         row = QHBoxLayout(g)
         form = QFormLayout()
-        self.preset = QComboBox()
-        self.preset.addItems([n for n, _, _ in SIZE_PRESETS] + ['Custom'])
-        self.preset.currentTextChanged.connect(self._preset_chosen)
-        form.addRow('Shape', self.preset)
         cm = book.get('page_size_cm') or [15.0, round(15.0 * self.orig_aspect, 2)]
         self.page_w, self.page_h = QDoubleSpinBox(), QDoubleSpinBox()
         self.cover_w, self.cover_h = QDoubleSpinBox(), QDoubleSpinBox()
@@ -299,11 +291,6 @@ class JournalDialog(QDialog):
         form.addRow('', self.follow)
         form.addRow('Cover width', self.cover_w)
         form.addRow('Cover height', self.cover_h)
-        self.reshape = QComboBox()
-        self.reshape.addItems(list(RESHAPE))
-        self.reshape.setToolTip('What happens to the cover, spine and paper images when the shape changes')
-        self.reshape.currentTextChanged.connect(self._size_changed)
-        form.addRow('My images', self.reshape)
         self.shape_note = QLabel()
         self.shape_note.setWordWrap(True)
         self.shape_note.setObjectName('hint')
@@ -355,8 +342,11 @@ class JournalDialog(QDialog):
         self.edge_mode.setCurrentIndex(max(0, i))
         f.addRow('Cover edges', self.edge_mode)
         lay.addWidget(g)
+        self.board_mm.valueChanged.connect(self._size_changed)
+        self.paper_mm.valueChanged.connect(self._size_changed)
+        self._start = [s.value() for s in (self.page_w, self.page_h, self.cover_w, self.cover_h)]
 
-        g = QGroupBox('Images (each must be exactly the size shown)')
+        g = QGroupBox('Images (cropped to the book for you; your own files are not changed)')
         grid = QGridLayout(g)
         for r, (field, caption, _, hint) in enumerate(SLOTS):
             thumb = QLabel()
@@ -373,6 +363,10 @@ class JournalDialog(QDialog):
             self._names[field] = name
             choose = QPushButton('Choose…')
             choose.clicked.connect(lambda _=False, fl=field, cp=caption: self._choose(fl, cp))
+            adjust = QPushButton('Move or zoom…')
+            adjust.setToolTip('Choose which part of the picture shows')
+            adjust.clicked.connect(lambda _=False, fl=field, cp=caption: self._adjust(fl, cp))
+            adjust.setEnabled(bool(need))
             restore = QPushButton('Original')
             restore.setToolTip('Put back the image the Leather Journal shipped with')
             restore.clicked.connect(lambda _=False, fl=field: self._restore(fl))
@@ -380,13 +374,14 @@ class JournalDialog(QDialog):
             source = QPushButton('Source')
             source.setToolTip('Show the file this picture was chosen from, in its folder')
             source.clicked.connect(lambda _=False, fl=field, cp=caption: self._show_source(fl, cp))
-            grid.addWidget(source, r, 6)
+            grid.addWidget(source, r, 7)
             grid.addWidget(thumb, r, 0)
             grid.addWidget(title, r, 1)
             grid.addWidget(size, r, 2)
             grid.addWidget(name, r, 3)
             grid.addWidget(choose, r, 4)
-            grid.addWidget(restore, r, 5)
+            grid.addWidget(adjust, r, 5)
+            grid.addWidget(restore, r, 6)
             self._show(field)
         grid.setColumnStretch(1, 1)
         lay.addWidget(g)
@@ -412,6 +407,45 @@ class JournalDialog(QDialog):
             return Path(self.new_images[field])
         p = templates._texture_path(self.book, self.book.get(field))
         return Path(p) if p else None
+
+    def _entry(self, field):
+        """The original picture of a place and how it is cropped."""
+        crop = self.crops.get(field)
+        if crop and Path(crop['file']).exists():
+            return crop
+        # From before crops were kept. Covers are cropped, from the file they were chosen from when it is
+        # still there. The app's own paper, leather and spine are plain surfaces: they take any shape.
+        own = self.current_path(field)
+        if field not in COVER_FIELDS:
+            return dict(CROP, mode='stretch', file=str(own)) if own else None
+        src = self.sources.get(field)
+        src = src if src and size_of(src) else own
+        return dict(CROP, file=str(src)) if src else None
+
+    def _need(self, field, mode='fill'):
+        """The pixel size of a place. A spine picture of the owner's gets the spine's true shape; the
+        app's own (mode 'stretch') is drawn wide and wrapped round it."""
+        need = required_size(self.book, field)
+        if need and field == 'spine_exterior_image' and mode != 'stretch':
+            import journal_geom as G
+            wide = G.spine_width(self._sized_book(), self.book.get('page_count') or 10)
+            return max(8, round(need[1] * wide / self.new_shape()[2])), need[1]
+        return need
+
+    def _outdated(self, field):
+        """The crop a place needs now, or None while its picture still has the right shape."""
+        if field not in self.crops and not self.shape_changed():
+            return None
+        entry, own = self._entry(field), self.current_path(field)
+        if not entry or not own:
+            return None
+        need = self._need(field, entry['mode'])
+        return entry if need and size_of(own) not in (None, tuple(need)) else None
+
+    def _finish(self, field, entry):
+        self.crops[field] = entry
+        need = self._need(field, entry['mode'])
+        self.new_images[field] = cropped(entry['file'], need, entry) if need else entry['file']
 
     # ------------------------------------------------------------------ size and shape
     def new_aspect(self):
@@ -443,58 +477,79 @@ class JournalDialog(QDialog):
             spin.setEnabled(not self.follow.isChecked())
             spin.blockSignals(False)
 
-    def _match_preset(self):
-        w, h = self.page_w.value(), self.page_h.value()
-        name = next((n for n, pw, ph in SIZE_PRESETS if abs(pw - w) < 0.06 and abs(ph - h) < 0.06), 'Custom')
-        self.preset.blockSignals(True)
-        self.preset.setCurrentText(name)
-        self.preset.blockSignals(False)
+    def _cover_follows(self, page, cover):
+        w, h = page[0] * COVER_W, page[1] + page[0] * COVER_EXTRA
+        return abs(cover[0] - w) < 0.02 and abs(cover[1] - h) < 0.02
 
-    def _preset_chosen(self, name):
-        for n, w, h in SIZE_PRESETS:
-            if n == name:
-                for spin, v in ((self.page_w, w), (self.page_h, h)):
-                    spin.blockSignals(True)
-                    spin.setValue(v)
-                    spin.blockSignals(False)
-                self._size_changed()
+    def _match_type(self):
+        now = (self.page_w.value(), self.page_h.value(), self.cover_w.value(), self.cover_h.value(),
+               self.board_mm.value(), self.paper_mm.value())
+        i = next((i for i, t in enumerate(self.types) if t['kind'] == self.kind.currentData() and all(
+            abs(a - b) < 0.02 for a, b in zip(now, (*t['page_size_cm'], *t['cover_size_cm'], t['board_mm'],
+                                                    t['paper_mm'])))), len(self.types))
+        self.type.setCurrentIndex(i)
+
+    def _type_chosen(self, i):
+        if i >= len(self.types):
+            self._size_changed()
+            return
+        t = self.types[i]
+        values = [(self.page_w, t['page_size_cm'][0]), (self.page_h, t['page_size_cm'][1]),
+                  (self.cover_w, t['cover_size_cm'][0]), (self.cover_h, t['cover_size_cm'][1]),
+                  (self.board_mm, t['board_mm']), (self.paper_mm, t['paper_mm'])]
+        widgets = [w for w, _ in values] + [self.follow, self.kind]
+        for w in widgets:
+            w.blockSignals(True)
+        for w, v in values:
+            w.setValue(v)
+        self.follow.setChecked(self._cover_follows(t['page_size_cm'], t['cover_size_cm']))
+        self.kind.setCurrentIndex(self.kind.findData(t['kind']))
+        for w in widgets:
+            w.blockSignals(False)
+        self._size_changed()
+
+    def _resized(self):
+        """Any size in cm changed, also when the shape stayed the same."""
+        return self.shape_changed() or any(abs(s.value() - v) > 4e-3 for s, v in zip(
+            (self.page_w, self.page_h, self.cover_w, self.cover_h), self._start))
 
     def _size_changed(self, *_):
-        self._match_preset()
         self._fix_cover()
+        self._match_type()
         aspect = self.new_aspect()
         self.book['page_aspect'] = aspect
         self.book['page_size_cm'] = [round(self.page_w.value(), 2), round(self.page_h.value(), 2)]
         self.book['cover_size_cm'] = (None if self.follow.isChecked() else
                                       [round(self.cover_w.value(), 2), round(self.cover_h.value(), 2)])
-        if not self.shape_changed():          # unchanged (or only rounded): keep everything exactly as it was
-            for key in ('page_aspect', 'page_size_cm', 'cover_size_cm'):
+        if not self._resized():               # unchanged (or only rounded): keep everything exactly as it was
+            for key in ('page_size_cm', 'cover_size_cm'):
                 self.book[key] = self.orig_book.get(key)
+        if not self.shape_changed():
             self.book['page_aspect'] = self.orig_aspect
             if self.orig_sizes:
                 self.book['image_sizes'] = dict(self.orig_sizes)
         elif self.orig_sizes:
             self.book['image_sizes'] = sizes_for(self.orig_sizes, self.orig_shape(), self.new_shape())
         for field, label in self._sizes.items():
-            need = required_size(self.book, field)
+            need = self._need(field, (self._entry(field) or CROP)['mode'])
             label.setText(f'{need[0]} × {need[1]} px' if need else 'any size')
         page = required_size(self.book, 'page')
         if page:
             self.page_label.setText(f'<b>{page[0]} × {page[1]} px</b> (full page; transparent areas show the paper)')
-        self.reshape.setEnabled(self.shape_changed())
         if self.shape_changed():
-            self.shape_note.setText('The preview shows the new shape. When you press Save, every image that is '
-                                    'not the new size is made to fit as chosen above. Your original files '
-                                    'are not changed.')
+            self.shape_note.setText('The preview shows the new shape. Your pictures are cropped to it, never '
+                                    'stretched. To choose which part shows, press "Move or zoom" below.')
         else:
             self.shape_note.setText('Change the width or height to make the book taller, shorter, wider or '
                                     'narrower. The preview shows the result before anything is saved.')
         journal = self.kind.currentData() == 'journal'
         self.kind_note.setText('With a leather strap, made from your cover. It is undone before the book opens.'
                                if journal else 'A plain book, without a strap.')
-        images = {field: self._qimage(self.current_path(field)) for field, *_ in SLOTS}
+        crops = {field: self._outdated(field) for field, *_ in SLOTS}
+        images = {field: self._qimage(crops[field]['file'] if crops[field] else self.current_path(field))
+                  for field, *_ in SLOTS}
         images['strap'] = self._strap_picture() if journal else None
-        self.preview.set_state(images, self.orig_shape(), self.new_shape(), RESHAPE[self.reshape.currentText()])
+        self.preview.set_state(images, self.orig_shape(), self.new_shape(), crops)
 
     def _strap_picture(self):
         """The strap's leather as it will be cut from the covers now chosen."""
@@ -514,7 +569,7 @@ class JournalDialog(QDialog):
         cache = self.__dict__.setdefault('_qimages', {})
         key = (str(path), Path(path).stat().st_mtime_ns)
         if key not in cache:
-            img = QImage(str(path))
+            img = load_image(path)
             if not img.isNull() and max(img.width(), img.height()) > 420:
                 img = img.scaled(420, 420, Qt.AspectRatioMode.KeepAspectRatio,
                                  Qt.TransformationMode.SmoothTransformation)
@@ -527,44 +582,26 @@ class JournalDialog(QDialog):
         from compare_view import CompareDialog
         images, values = self.preview_content
         new_book = self.result_book()
-        mode = RESHAPE[self.reshape.currentText()]
         QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
         try:
             for field, *_ in SLOTS:
-                p = self.current_path(field)
-                if p and p.exists():
-                    new_book[field] = str(p)
-                    need = required_size(new_book, field)
-                    if mode == 'fill' and need and image_size(p) != tuple(need):
-                        new_book[field] = self._cropped(p, need)
+                entry = self._outdated(field)
+                if entry:
+                    new_book[field] = cropped(entry['file'], self._need(field, entry['mode']), entry)
+                elif self.current_path(field):
+                    new_book[field] = str(self.current_path(field))
+            page = required_size(new_book, 'page')
+            new_images = [cropped(p, page) if p and page else p for p in images]
         finally:
             QApplication.restoreOverrideCursor()
-        CompareDialog(self.orig_book, new_book, images, values, self).exec()
-
-    def _cropped(self, path, need):
-        cache = self.__dict__.setdefault('_crops', {})
-        key = (str(path), tuple(need))
-        if key not in cache:
-            cache[key] = save_adjusted(QImage(str(path)), need, 'fill', name=Path(path).name)
-        return cache[key]
+        CompareDialog(self.orig_book, new_book, images, values, self, new_images).exec()
 
     def _save(self):
-        """Fit every image that does not have its (possibly new) required size, then accept."""
-        mode = RESHAPE[self.reshape.currentText()]
-        captions = {fl: cp for fl, cp, _, _ in SLOTS}
+        """Crop every picture whose place has another shape now, from its original, then accept."""
         for field in [fl for fl in self.book.get('image_sizes') or {} if fl != 'page']:
-            need = required_size(self.book, field)
-            src = self.current_path(field)
-            have = image_size(src) if src and src.exists() else None
-            if not need or not have or tuple(have) == tuple(need):
-                continue
-            if mode == 'each' and field in captions:
-                fit = ImageFitDialog(str(src), need, captions[field], self)
-                if fit.exec() == QDialog.DialogCode.Accepted and fit.result_path:
-                    self.new_images[field] = fit.result_path
-                    continue
-            self.new_images[field] = save_adjusted(QImage(str(src)), need, 'fill' if mode == 'fill' else 'stretch',
-                                                   name=f'{field}.png')
+            entry = self._outdated(field)
+            if entry:
+                self._finish(field, entry)
         self.accept()
 
     def _show(self, field):
@@ -585,36 +622,34 @@ class JournalDialog(QDialog):
             self._size_changed()
 
     def _choose(self, field, caption):
-        need = required_size(self.book, field)
-        hint = f' — must be {need[0]} × {need[1]} px' if need else ''
-        path, _ = QFileDialog.getOpenFileName(self, f'{caption}{hint}', self._start_folder(field),
+        path, _ = QFileDialog.getOpenFileName(self, caption, self._start_folder(field),
                                               'Images (*.png *.jpg *.jpeg *.webp)')
         if not path:
             return
-        source = str(Path(path))
-        problem = check_size(self.book, field, path)
-        if problem:
-            if QImage(path).isNull() or not need:
-                QMessageBox.warning(self, 'Wrong image size', f'{caption}\n\n{problem}')
-                return
-            ask = QMessageBox.question(self, 'Different size',
-                                       f'{caption}\n\n{problem}\n\nAdjust it for you? You choose what part '
-                                       'shows; your original file is not changed.',
-                                       QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
-            if ask != QMessageBox.StandardButton.Yes:
-                return
-            fit = ImageFitDialog(path, need, caption, self)
-            if fit.exec() != QDialog.DialogCode.Accepted or not fit.result_path:
-                return
-            path = fit.result_path
-        self.new_images[field] = path
-        self.sources[field] = source
+        path = str(Path(path))
+        if size_of(path) is None:
+            QMessageBox.warning(self, caption, f'{Path(path).name} could not be opened as a picture.')
+            return
+        # a spine painted over the size guide is drawn wide, like the app's own
+        guide = field == 'spine_exterior_image' and size_of(path) == required_size(self.book, field)
+        self._finish(field, dict(CROP, mode='stretch' if guide else 'fill', file=path))
+        self.sources[field] = path
         self._show(field)
+
+    def _adjust(self, field, caption):
+        """Choose which part of the picture shows."""
+        entry = self._entry(field)
+        if not entry:
+            return
+        dlg = ImageFitDialog(entry['file'], self._need(field), caption, self, crop=entry)
+        if dlg.exec() == QDialog.DialogCode.Accepted:
+            self._finish(field, dict(dlg.crop, file=entry['file']))
+            self._show(field)
 
     def _restore(self, field):
         p = bundled_original(field)
         if p:
-            self.new_images[field] = str(p)
+            self._finish(field, dict(CROP, mode='fill' if field in COVER_FIELDS else 'stretch', file=str(p)))
             self.sources.pop(field, None)
             self._show(field)
 
@@ -661,11 +696,17 @@ class JournalDialog(QDialog):
         QMessageBox.information(self, 'Size guides', f'Saved {saved} images to\n{folder}\n\n'
                                 'Paint over them and keep the size exactly the same.')
 
-    def result_book(self):
+    def _sized_book(self):
+        """The book with the cover and paper thickness now set."""
         b = dict(self.book)
-        b['name'] = self.name.text().strip() or 'Journal'
         b['board_mm'] = None if abs(self.board_mm.value() - 4.2) < 1e-6 else round(self.board_mm.value(), 2)
         b['paper_mm'] = None if abs(self.paper_mm.value() - 0.45) < 1e-6 else round(self.paper_mm.value(), 3)
+        return b
+
+    def result_book(self):
+        b = self._sized_book()
+        b['image_crops'] = self.crops or None
+        b['name'] = self.name.text().strip() or 'Journal'
         b['edge_mode'] = self.edge_mode.currentData()
         b['kind'] = self.kind.currentData()
         b['image_sources'] = {k: v for k, v in self.sources.items() if v} or None

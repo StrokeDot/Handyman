@@ -32,6 +32,7 @@ DEFAULTS = {
     'joint_image': None,          # strip that covers the groove at the open cover's hinge
     'page_count': None,           # the template's own sheet count (None = app default)
     'image_sources': None,        # {field: the file an image was chosen from}, to find it again
+    'image_crops': None,         # {field: {'file': the original picture (in the book's folder), 'mode', 'zoom', 'off'}}
     'image_sizes': None,          # journal: {field: [w, h]} exact pixel size each image must have
     'paper_color': '#e0c99a',
     'paper_age': 0.55,          # blotches and yellowing, 0..1
@@ -174,6 +175,24 @@ def list_books():
     return books or [dict(DEFAULTS, folder=None)]
 
 
+def _keep_originals(crops, folder):
+    """The crops with every original inside the book's folder, so another size can crop it again.
+    Runs before the new art is written: that may overwrite the file an original still has."""
+    out = {}
+    for field, crop in (crops or {}).items():
+        src = Path(crop['file'])
+        src = src if src.is_absolute() else folder / src.name
+        if not src.is_file():
+            continue
+        name = src.name
+        if src.resolve().parent != folder.resolve() or src.stem == field:
+            name = f'{field}_original{src.suffix.lower()}'
+            if src.resolve() != (folder / name).resolve():
+                shutil.copyfile(src, folder / name)
+        out[field] = dict(crop, file=name)
+    return out or None
+
+
 def save(book, new_image=None, art_images=None):
     """Write a template. new_image: path of a freshly chosen emblem to copy in.
 
@@ -184,6 +203,7 @@ def save(book, new_image=None, art_images=None):
     folder.mkdir(parents=True, exist_ok=True)
     book['user_modified'] = True      # protects this template from bundled upgrades
     data = {k: book.get(k, v) for k, v in DEFAULTS.items()}
+    data['image_crops'] = _keep_originals(data['image_crops'], folder)
     if book.get('user_modified'):
         data['user_modified'] = True
     if new_image:

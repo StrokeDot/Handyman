@@ -238,7 +238,41 @@ def fit_in_margins(layer, src_size, canvas_size, page_w, margin):
     aspect = src_size[0] / max(1, src_size[1])
     w = min(box_w, box_h * aspect)
     layer.update(w=round(w / cw, 4), x=0.5, y=0.5, rot=0.0)
+    layer.pop('fill', None)
     return layer
+
+
+def _cover_w(src_size, aspect):
+    """The width (share of the canvas) at which a picture just covers a canvas of this height / width."""
+    return max(1.0, aspect * src_size[0] / max(1, src_size[1]))
+
+
+def fill_canvas(layer, src_size, canvas_size):
+    """Make the picture cover the whole canvas (a page or an open spread); what sticks out is cut off."""
+    aspect = canvas_size[1] / canvas_size[0]
+    layer.update(w=math.ceil(_cover_w(src_size, aspect) * 1e4) / 1e4, x=0.5, y=0.5, rot=0.0, fill=round(aspect, 5))
+    return layer
+
+
+def refill(layer, src_size, canvas_size):
+    """A picture that filled its page or spread ('fill' = the shape it was placed for), placed again
+    for the shape now: same zoom, same part of the picture. Others come back as they are."""
+    old, new = layer.get('fill'), canvas_size[1] / canvas_size[0]
+    if not old or abs(old - new) < 1e-4:
+        return layer
+    ratio = src_size[1] / max(1, src_size[0])
+    w = float(layer['w'])
+    zoom = w / _cover_w(src_size, old)
+    if zoom < 0.999:                 # made smaller by hand: it does not fill any more
+        return layer
+    w2 = math.ceil(zoom * _cover_w(src_size, new) * 1e4) / 1e4
+
+    def moved(at, size, size2):
+        spare = (size - 1) / 2
+        off = max(-1.0, min(1.0, (float(at) - 0.5) / spare)) if spare > 1e-3 else 0.0
+        return round(0.5 + off * max(0.0, size2 - 1) / 2, 4)
+    return dict(layer, w=w2, x=moved(layer['x'], w, w2), y=moved(layer['y'], w * ratio / old, w2 * ratio / new),
+                fill=round(new, 5))
 
 
 # ---------------------------------------------------------------- editing a whole open spread
@@ -246,6 +280,7 @@ def to_spread(layer, side):
     """A layer of one page ('left' or 'right') in the coordinates of the open spread."""
     d = dict(layer)
     d.pop('spread', None)
+    d.pop('fill', None)
     d['x'] = float(layer_get(layer, 'x')) / 2 + (0.5 if side == 'right' else 0.0)
     d['w'] = float(layer_get(layer, 'w')) / 2
     return d
@@ -277,10 +312,12 @@ def from_spread(layers, spread_size):
         if max(xs) <= cw / 2 + 0.5:
             d = dict(layer, x=float(layer['x']) * 2, w=float(layer['w']) * 2)
             d.pop('spread', None)
+            d.pop('fill', None)
             left.append(d)
         elif min(xs) >= cw / 2 - 0.5:
             d = dict(layer, x=float(layer['x']) * 2 - 1.0, w=float(layer['w']) * 2)
             d.pop('spread', None)
+            d.pop('fill', None)
             right.append(d)
         else:
             both.append(dict(layer, spread=True))

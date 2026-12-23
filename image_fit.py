@@ -1,11 +1,14 @@
-"""Adjust an image to the exact size a book slot needs: crop and position it, fit it inside,
-or stretch it - then save a copy at exactly that size. The original file is never changed."""
+"""Crop an image to the exact size a book slot needs. What is kept is the ORIGINAL file and its
+crop, {'mode', 'zoom', 'off'}; the cropped copy is made from them whenever a size is asked for, so
+another book size crops the original again. The original file is never changed."""
 import hashlib
+import json
+import os
 import time
 from pathlib import Path
 
 from PySide6.QtCore import QPointF, QRectF, Qt, Signal
-from PySide6.QtGui import QColor, QImage, QPainter, QPen
+from PySide6.QtGui import QColor, QImage, QImageReader, QPainter, QPen
 from PySide6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QHBoxLayout, QLabel, QSlider,
                                QVBoxLayout, QWidget)
 
@@ -14,8 +17,30 @@ import paths
 MODES = {
     'Crop to fill (drag to position)': 'fill',
     'Fit inside (edges filled with its colour)': 'fit',
-    'Stretch to the size': 'stretch',
 }
+CROP = {'mode': 'fill', 'zoom': 1.0, 'off': [0.0, 0.0]}      # fills the shape, centred
+KEEP_CROPS, KEEP_HOURS = 400, 24                             # the cache's limit; crops are remade when needed
+
+
+def load_image(path):
+    """The picture as it is meant to be seen (a phone photo turned the right way up)."""
+    reader = QImageReader(str(path))
+    reader.setAutoTransform(True)
+    return reader.read()
+
+
+def size_of(path, _seen={}):
+    """(width, height) of a picture without reading all of it; None when it can't be read."""
+    try:
+        key = (str(path), os.stat(path).st_mtime_ns)
+    except (OSError, TypeError):
+        return None
+    if key not in _seen:
+        size = QImageReader(str(path)).size()
+        if not size.isValid():
+            size = QImage(str(path)).size()
+        _seen[key] = None if size.isEmpty() else (size.width(), size.height())
+    return _seen[key]
 
 
 def average_colour(img):
@@ -51,24 +76,48 @@ def render(img, size, mode, zoom=1.0, off=(0.0, 0.0)):
     p = QPainter(out)
     p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
     p.setRenderHint(QPainter.RenderHint.Antialiasing)
-    p.drawImage(image_rect(img.width(), img.height(), out_w, out_h, mode, zoom, off), img)
+    r = image_rect(img.width(), img.height(), out_w, out_h, mode, zoom, off)
+    if r.width() < img.width() / 2 or r.height() < img.height() / 2:      # a big photo: shrink it cleanly first
+        img = img.scaled(max(1, round(r.width())), max(1, round(r.height())), Qt.AspectRatioMode.IgnoreAspectRatio,
+                         Qt.TransformationMode.SmoothTransformation)
+    p.drawImage(r, img)
     p.end()
     return out
 
 
-def save_adjusted(img, size, mode, zoom=1.0, off=(0.0, 0.0), name='image'):
-    """Write the adjusted image to the app's cache and return its path."""
-    out = render(img, size, mode, zoom, off)
-    tag = hashlib.sha1(f'{name}{time.time()}'.encode()).hexdigest()[:8]
-    path = paths.cache_dir('adjusted') / f'{Path(name).stem}_{size[0]}x{size[1]}_{tag}.png'
-    out.save(str(path), None, 70)   # light PNG compression: 6x faster to write, files ~10% bigger
-    return str(path)
+def cropped(path, size, crop=None):
+    """A copy of the picture cropped to exactly `size` pixels (kept in the cache); the picture itself
+    when it already has that size, or can't be read."""
+    crop = dict(CROP, **(crop or {}))
+    size = (int(size[0]), int(size[1]))
+    look = [crop['mode'], round(float(crop['zoom']), 4), [round(float(v), 4) for v in crop['off']]]
+    if size_of(path) == size and look[0] != 'fit' and look[1] == 1.0:
+        return str(path)
+    try:
+        stamp = os.stat(path).st_mtime_ns
+    except OSError:
+        return str(path)
+    tag = hashlib.sha1(json.dumps([str(path), stamp, size, look]).encode()).hexdigest()[:20]
+    folder = paths.cache_dir('crops')
+    out = folder / f'crop_{tag}.png'
+    if not out.exists():
+        img = load_image(path)
+        if img.isNull():
+            return str(path)
+        tmp = out.with_suffix('.part')
+        # light PNG compression: 6x faster to write, files ~10% bigger
+        if not render(img, size, look[0], look[1], look[2]).save(str(tmp), 'PNG', 70):
+            return str(path)
+        os.replace(tmp, out)
+        _trim(folder)
+    return str(out)
 
 
-def auto_adjust(path, size):
-    """Crop to fill, centred: the quick choice for many page images at once."""
-    img = QImage(str(path))
-    return save_adjusted(img, size, 'fill', name=Path(path).name)
+def _trim(folder):
+    files = sorted(folder.glob('crop_*.png'), key=lambda p: p.stat().st_mtime)
+    for p in files[:-KEEP_CROPS]:
+        if time.time() - p.stat().st_mtime > KEEP_HOURS * 3600:
+            p.unlink(missing_ok=True)
 
 
 class _Canvas(QWidget):
@@ -139,34 +188,39 @@ class _Canvas(QWidget):
 
 
 class ImageFitDialog(QDialog):
-    """Shows the image inside a frame of the exact size needed; OK saves an adjusted copy."""
+    """Shows the image inside a frame of the shape needed; after OK, `crop` says which part shows."""
 
-    def __init__(self, path, size, caption='', parent=None):
+    def __init__(self, path, size, caption='', parent=None, crop=None):
         super().__init__(parent)
-        self.setWindowTitle(f'Adjust image - {caption}' if caption else 'Adjust image')
+        self.setWindowTitle(f'Move or zoom - {caption}' if caption else 'Move or zoom')
         self.path, self.size_px = str(path), (int(size[0]), int(size[1]))
-        self.img = QImage(self.path)
-        self.result_path = None
+        self.img = load_image(self.path)
+        self.crop = dict(CROP, **{k: v for k, v in (crop or {}).items() if k in CROP})
+        if self.crop['mode'] not in MODES.values():
+            self.crop['mode'] = 'fill'
         lay = QVBoxLayout(self)
-        info = QLabel(f'<b>{Path(path).name}</b> is {self.img.width()} × {self.img.height()} px. '
-                      f'It needs to be <b>{size[0]} × {size[1]} px</b>. Choose how to make it fit - '
-                      'the gold frame is what will be used.')
+        info = QLabel(f'<b>{Path(path).name}</b>. The gold frame is what shows on the book.')
         info.setWordWrap(True)
         lay.addWidget(info)
         row = QHBoxLayout()
         row.addWidget(QLabel('How'))
         self.mode = QComboBox()
         self.mode.addItems(list(MODES))
-        self.mode.currentTextChanged.connect(self._mode_changed)
         row.addWidget(self.mode, 1)
         row.addWidget(QLabel('Zoom'))
         self.zoom = QSlider(Qt.Orientation.Horizontal)
         self.zoom.setRange(100, 400)
         self.zoom.setValue(100)
-        self.zoom.valueChanged.connect(self._zoom_changed)
         row.addWidget(self.zoom, 1)
         lay.addLayout(row)
         self.canvas = _Canvas(self.img, self.size_px)
+        self.canvas.zoom, self.canvas.off = float(self.crop['zoom']), list(self.crop['off'])
+        self.zoom.setValue(round(self.canvas.zoom * 100))
+        self.mode.setCurrentText(next(k for k, v in MODES.items() if v == self.crop['mode']))
+        self.canvas.mode = self.crop['mode']
+        self.zoom.setEnabled(self.canvas.mode == 'fill')
+        self.mode.currentTextChanged.connect(self._mode_changed)
+        self.zoom.valueChanged.connect(self._zoom_changed)
         self.canvas.moved.connect(lambda: self.zoom.setValue(round(self.canvas.zoom * 100)))
         lay.addWidget(self.canvas, 1)
         tip = QLabel('Drag the picture to choose which part shows; the mouse wheel zooms. '
@@ -192,5 +246,5 @@ class ImageFitDialog(QDialog):
 
     def _accept(self):
         c = self.canvas
-        self.result_path = save_adjusted(self.img, self.size_px, c.mode, c.zoom, tuple(c.off), Path(self.path).name)
+        self.crop = {'mode': c.mode, 'zoom': round(c.zoom, 4), 'off': [round(v, 4) for v in c.off]}
         self.accept()

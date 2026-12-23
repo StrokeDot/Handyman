@@ -17,7 +17,7 @@ def size_text(book):
 
 
 class CompareDialog(QDialog):
-    def __init__(self, old_book, new_book, images, values, parent=None):
+    def __init__(self, old_book, new_book, images, values, parent=None, new_images=None):
         super().__init__(parent)
         self.setWindowTitle('Compare: the book now and the new size')
         self.views = []
@@ -28,7 +28,7 @@ class CompareDialog(QDialog):
         lay.addWidget(tip)
         row = QHBoxLayout()
         lay.addLayout(row, 1)
-        for title, book in (('Now', old_book), ('New size', new_book)):
+        for title, book, pics in (('Now', old_book, images), ('New size', new_book, new_images or images)):
             col = QVBoxLayout()
             col.addWidget(QLabel(f'<b>{title}</b> - {size_text(book)}'))
             if LiveView is None:
@@ -37,7 +37,7 @@ class CompareDialog(QDialog):
                 v = LiveView()
                 v.setMinimumSize(420, 240)
                 v.failed.connect(lambda msg, c=col: c.addWidget(QLabel(f'3D view problem: {msg}')))
-                v.set_content(book, images, values)
+                v.set_content(book, pics, values)
                 self.views.append(v)
                 col.addWidget(v, 1)
             row.addLayout(col, 1)

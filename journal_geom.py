@@ -507,6 +507,14 @@ def book_dims(book):
     return dict(cover=cover_of(book), board_t=board / (10.0 * page_cm), pitch=pitch, sheet_t=0.8 * pitch)
 
 
+def spine_width(book, sheets):
+    """Width of the closed book's spine (page widths), round its curve: the shape a spine picture needs."""
+    d = book_dims(book)
+    top = 2 * d['board_t'] + min(MAX_BLOCK, int(sheets) * d['pitch'])
+    k = 4 / 3 * SPINE_BULGE
+    return _arclen(bezier(np.array([0.0, 0.0]), np.array([-k, 0.0]), np.array([-k, top]), np.array([0.0, top])))
+
+
 def min_cover(page_aspect):
     """The smallest board (width, height) in page widths: it must still cover the pages."""
     return (W - XB + 0.005, float(page_aspect) * W + 0.02)

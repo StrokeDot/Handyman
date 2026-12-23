@@ -304,11 +304,15 @@ class PicturesDialog(QDialog):
         self.edit_text_btn.clicked.connect(self._edit_text)
         f.addRow(self.edit_text_btn)
         quick = QHBoxLayout()
-        for text, slot in (('Fit inside the margins', self._fit_margins), ('Centre', self._centre),
-                           ('Straight', self._straight)):
+        for text, slot in (('Fit inside the margins', self._fit_margins), ('Fill', self._fill),
+                           ('Centre', self._centre), ('Straight', self._straight)):
             b = QPushButton(text)
             b.clicked.connect(slot)
             quick.addWidget(b)
+            if slot == self._fill:
+                self.fill_btn = b
+                b.setToolTip('Cover everything shown here; what sticks out is cut off, never stretched.\n'
+                             'Drag the picture to choose the part that shows, wheel = zoom.')
         f.addRow(quick)
         ed.addWidget(g)
         self.ink_box = QGroupBox('Ink on the page')
@@ -495,6 +499,7 @@ class PicturesDialog(QDialog):
         if wide != now:                                   # keep its size on the page
             layer['w'] = float(layer['w']) * wide / now
             layer['x'] = 0.5
+            layer.pop('fill', None)
         layer['x'], layer['y'] = float(layer['x']) + 0.02, float(layer['y']) + 0.02
         layer.pop('spread', None)
         self.layers.append(layer)
@@ -570,7 +575,9 @@ class PicturesDialog(QDialog):
             return
         self._snap_soon()
         was_ink = PL.layer_get(layer, 'ink_on')
-        layer.update(w=self.size.value() / 100, rot=self.rot.value(), opacity=float(self.opacity.value()),
+        if self.size.value() != max(self.size.minimum(), min(self.size.maximum(), round(float(layer['w']) * 100))):
+            layer['w'] = self.size.value() / 100         # (only when moved: the slider holds a rounded size)
+        layer.update(rot=self.rot.value(), opacity=float(self.opacity.value()),
                      flip=self.flip.isChecked(), ink_on=self.ink_box.isChecked(),
                      ink_colour=self.ink_colour.currentText(), ink_removal=float(self.removal.value()),
                      ink_strength=float(self.strength.value()), ink_edges=self.edges.currentText(),
@@ -593,6 +600,7 @@ class PicturesDialog(QDialog):
         self.canvas.show_margins = self.show_margins.isChecked()
         bw, bh = self._box()
         what = 'both pages' if len(self.canvas.parts) == 2 else 'the page'
+        self.fill_btn.setText(f'Fill {what}')
         self.best.setText(f'To draw a picture that fills {what} inside the margins, make it <b>{bw} × {bh} px</b> '
                           '(or the same shape, bigger).')
         self.canvas.update()
@@ -603,6 +611,15 @@ class PicturesDialog(QDialog):
             self._snapshot()
             pil, _ = self.canvas.picture(layer)
             PL.fit_in_margins(layer, pil.size, self.canvas.page_size, self.one_page[0], self.margin_value())
+            self._select(self.list.currentRow())
+            self._fill_list()
+
+    def _fill(self):
+        layer = self._layer()
+        if layer:
+            self._snapshot()
+            PL.fill_canvas(layer, self.canvas.picture(layer)[0].size, self.canvas.page_size)
+            layer['ink_edges'] = 'No fading'
             self._select(self.list.currentRow())
             self._fill_list()
 

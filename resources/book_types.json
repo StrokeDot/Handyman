@@ -1,0 +1,82 @@
+{
+  "about": "Ready-made book types. page = one page; cover = one cover board as MotionCraft draws it (its spine edge lies 3 % of a page width outside the pages, and it must be at least 1.035 x the page width and 2 % of a page width taller than the page). paper_mm is one of the 10 drawn sheets: it stands for many real pages, so it is always a choice for the look, never a measured paper.",
+  "types": [
+    {
+      "id": "leather-journal",
+      "name": "Leather journal with strap (Arthur Morgan style)",
+      "kind": "journal",
+      "page_size_cm": [15.0, 21.48],
+      "cover_size_cm": [16.2, 24.03],
+      "board_mm": 4.2,
+      "paper_mm": 0.45,
+      "source": "MotionCraft's own Leather Journal. The game gives no real size.",
+      "guess": ["page_size_cm", "cover_size_cm", "board_mm", "paper_mm"]
+    },
+    {
+      "id": "paperback",
+      "name": "Paperback (like Rich Dad Poor Dad)",
+      "kind": "book",
+      "page_size_cm": [15.24, 22.86],
+      "cover_size_cm": [15.78, 23.17],
+      "board_mm": 1.0,
+      "paper_mm": 0.6,
+      "source": "6 x 9 in trade paperback: https://reedsy.com/studio/resources/standard-book-sizes ; the book itself, 152 x 227 mm: https://www.thenile.co.nz/books/robert-t-kiyosaki/rich-dad-poor-dad/9781612681122",
+      "guess": ["board_mm", "paper_mm"]
+    },
+    {
+      "id": "pocket-paperback",
+      "name": "Pocket paperback",
+      "kind": "book",
+      "page_size_cm": [10.8, 17.45],
+      "cover_size_cm": [11.18, 17.67],
+      "board_mm": 1.0,
+      "paper_mm": 0.5,
+      "source": "4.25 x 6.87 in mass market paperback: https://reedsy.com/studio/resources/standard-book-sizes",
+      "guess": ["board_mm", "paper_mm"]
+    },
+    {
+      "id": "hardcover",
+      "name": "Hardcover",
+      "kind": "book",
+      "page_size_cm": [15.24, 22.86],
+      "cover_size_cm": [16.0, 23.46],
+      "board_mm": 2.0,
+      "paper_mm": 0.8,
+      "source": "6 x 9 in: https://www.masterclass.com/articles/a-guide-to-standard-book-sizes ; boards 2 mm: https://info.bookmobile.com/knowledge/what-thickness-are-your-hardcover-boards ; 3 mm overhang: https://info.bookmobile.com/knowledge/how-do-you-calculate-the-hardcover-size",
+      "guess": ["paper_mm"]
+    },
+    {
+      "id": "bible",
+      "name": "Bible",
+      "kind": "book",
+      "page_size_cm": [16.19, 23.5],
+      "cover_size_cm": [16.98, 24.1],
+      "board_mm": 2.0,
+      "paper_mm": 0.9,
+      "source": "ESV Large Print Bible, 6.375 x 9.25 in: https://www.crossway.org/bibles/esv-large-print-bible-hcj/",
+      "guess": ["cover_size_cm", "board_mm", "paper_mm"]
+    },
+    {
+      "id": "large",
+      "name": "Large book (textbook, art book)",
+      "kind": "book",
+      "page_size_cm": [21.59, 27.94],
+      "cover_size_cm": [22.54, 28.54],
+      "board_mm": 3.0,
+      "paper_mm": 0.8,
+      "source": "8.5 x 11 in: https://www.masterclass.com/articles/a-guide-to-standard-book-sizes",
+      "guess": ["cover_size_cm", "board_mm", "paper_mm"]
+    },
+    {
+      "id": "square",
+      "name": "Square picture book",
+      "kind": "book",
+      "page_size_cm": [21.59, 21.59],
+      "cover_size_cm": [22.54, 22.19],
+      "board_mm": 2.0,
+      "paper_mm": 0.7,
+      "source": "8.5 x 8.5 in, a usual square size: https://www.thebookdesigner.com/standard-book-sizes/",
+      "guess": ["cover_size_cm", "board_mm", "paper_mm"]
+    }
+  ]
+}

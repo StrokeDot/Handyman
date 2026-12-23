@@ -88,8 +88,9 @@ SOURCES_HTML = (
     'licensed <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>. '
     'Rigged for MotionCraft and the gloves recoloured to brown leather.')
 from book_dialog import BookDialog
-from journal_dialog import JournalDialog, check_size, required_size
-from image_fit import ImageFitDialog, auto_adjust
+from journal_dialog import JournalDialog, required_size
+import image_fit
+from image_fit import ImageFitDialog
 
 # Check for Qt WebEngine WITHOUT importing it: importing it early reconfigures Qt's OpenGL
 # setup and can leave the Live 3D view (a QOpenGLWidget) black.
@@ -1434,6 +1435,7 @@ class Studio(QMainWindow):
                 index = i
         self.book_combo.setCurrentIndex(index)
         self.book_combo.blockSignals(False)
+        self._pages_fit = self.books[index].get('folder')       # the book the pages were last fitted to
         # new projects follow the selected template's own sheet count
         try:
             self.page_count.setValue(int(self.books[index].get('page_count') or 20))
@@ -1444,6 +1446,9 @@ class Studio(QMainWindow):
         """Picking a template by hand also takes its own sheet count (a journal is 10 sheets)."""
         if 0 <= index < len(self.books) and self.books[index].get('page_count'):
             self.page_count.setValue(int(self.books[index]['page_count']))
+        if 0 <= index < len(self.books) and self.books[index].get('folder') != self._pages_fit:
+            self._refit_pages()
+            self._pages_changed()
 
     def _book(self):
         i = self.book_combo.currentIndex()
@@ -1524,6 +1529,9 @@ class Studio(QMainWindow):
             out = []
             for l in layers:
                 l = dict(l)
+                if l.get('fill'):            # placed again for the new shape by _page_layers
+                    out.append(l)
+                    continue
                 w = float(l.get('w', 0.6))
                 limit = 0.98 if l.get('spread') else 0.95
                 l['w'] = round(w * r if r < 1 else min(w * r, max(w, limit)), 4)
@@ -1545,9 +1553,23 @@ class Studio(QMainWindow):
     TEXT_ROLE = Qt.ItemDataRole.UserRole + 1
     FIT_ROLE = Qt.ItemDataRole.UserRole + 2
     LAYERS_ROLE = Qt.ItemDataRole.UserRole + 3
+    CROP_ROLE = Qt.ItemDataRole.UserRole + 4       # which part of a full-page picture shows (image_fit.CROP)
 
     def _page_layers(self, i):
-        return list(self.pages.item(i).data(self.LAYERS_ROLE) or [])
+        """The page's pictures, those that fill the page or spread placed for the book's shape now."""
+        import page_layers
+        layers = list(self.pages.item(i).data(self.LAYERS_ROLE) or [])
+        if not any(l.get('fill') for l in layers):
+            return layers
+        w, h = self._page_size()
+        return [page_layers.refill(l, page_layers.picture_size(l['image']), (2 * w if l.get('spread') else w, h))
+                if l.get('fill') else l for l in layers]
+
+    def _cropped_sides(self, sides):
+        """The sides with every full-page picture cropped, from its original, to this book's page."""
+        size = self._page_size()
+        return [dict(s, image=image_fit.cropped(s['image'], size, s['crop']))
+                if isinstance(s, dict) and s.get('image') and s.get('crop') else s for s in sides]
 
     def _page_size(self):
         """Pixel size of one page of the current book (what page pictures are made at)."""
@@ -1569,6 +1591,8 @@ class Studio(QMainWindow):
                 side = {'kind': 'text', 'text': text}
             elif path:
                 side = {'kind': 'image', 'image': path}
+                if item.data(self.CROP_ROLE):
+                    side['crop'] = dict(item.data(self.CROP_ROLE))
             else:
                 side = {'kind': 'blank'} if layers else None
             if layers:
@@ -1580,7 +1604,8 @@ class Studio(QMainWindow):
         """Rasterise text sides to PNGs and return plain image paths for the renderers."""
         from page_text import sides_to_images
         sides = self._page_content()
-        images = sides_to_images(sides, paths.cache_dir('pages'), float(self._book().get('page_aspect', 1.4)))
+        images = sides_to_images(self._cropped_sides(sides), paths.cache_dir('pages'),
+                                 float(self._book().get('page_aspect', 1.4)))
         return self._with_layers(sides, images)
 
     def _with_layers(self, sides, images):
@@ -1615,7 +1640,7 @@ class Studio(QMainWindow):
             self._add_blank()
         row = max(0, self.pages.currentRow())
         book = self._book()
-        sides = self._page_content()
+        sides = self._cropped_sides(self._page_content())
         bases = sides_to_images([dict(sd, layers=None) if isinstance(sd, dict) else sd for sd in sides],
                                 paths.cache_dir('pages'), float(book.get('page_aspect', 1.4)))
         app = self
@@ -1683,7 +1708,7 @@ class Studio(QMainWindow):
     def _page_paths(self):
         return [self.pages.item(i).data(Qt.ItemDataRole.UserRole) or None for i in range(self.pages.count())]
 
-    def _add_page_item(self, path, text='', layers=None, at=None):
+    def _add_page_item(self, path, text='', layers=None, at=None, crop=None):
         if path:
             item = QListWidgetItem(QIcon(QPixmap(path).scaled(64, 64, Qt.AspectRatioMode.KeepAspectRatio,
                                                               Qt.TransformationMode.SmoothTransformation)), '')
@@ -1693,75 +1718,49 @@ class Studio(QMainWindow):
         item.setData(self.TEXT_ROLE, text or '')
         item.setData(self.FIT_ROLE, {'mode': 'fit', 'scale': 1.0, 'x': 0.0, 'y': 0.0})
         item.setData(self.LAYERS_ROLE, list(layers or []))
+        item.setData(self.CROP_ROLE, dict(crop) if crop else None)
         if at is None or at >= self.pages.count():
             self.pages.addItem(item)
         else:
             self.pages.insertItem(max(0, at), item)
 
-    def _ask_adjust(self, n_wrong, n_all, need, keep_label='Skip them'):
-        box = QMessageBox(self)
-        box.setWindowTitle('Page size')
-        box.setText(f'{n_wrong} of the {n_all} image(s) are not {need[0]} × {need[1]} px, '
-                    'the size of a page in this book.')
-        box.setInformativeText('Adjust them for you? Your original files are not changed.')
-        auto = box.addButton('Adjust all (crop to fill, centred)', QMessageBox.ButtonRole.AcceptRole)
-        each = box.addButton('Let me adjust each one', QMessageBox.ButtonRole.ActionRole)
-        skip = box.addButton(keep_label, QMessageBox.ButtonRole.RejectRole)
-        box.exec()
-        return {auto: 'auto', each: 'each', skip: 'skip'}.get(box.clickedButton(), 'skip')
-
     def _refit_pages(self):
-        """After the book changed shape: offer to fit page images that are not the new page size."""
-        book = self._book()
-        need = required_size(book, 'page')
-        rows = [i for i in range(self.pages.count())
-                if self.pages.item(i).data(Qt.ItemDataRole.UserRole)
-                and check_size(book, 'page', self.pages.item(i).data(Qt.ItemDataRole.UserRole))]
-        if not need or not rows:
-            return
-        choice = self._ask_adjust(len(rows), sum(1 for p in self._page_paths() if p), need,
-                                  'Keep them (stretched to the new shape)')
-        for i in rows:
+        """Another page shape: a full-page picture from before crops were kept gets one now, if it no
+        longer has the page's size. (Those with a crop follow the book by themselves.)"""
+        need = required_size(self._book(), 'page')
+        self._pages_fit = self._book().get('folder')
+        for i in range(self.pages.count() if need else 0):
             item = self.pages.item(i)
             path = item.data(Qt.ItemDataRole.UserRole)
-            if choice == 'auto':
-                new = auto_adjust(path, need)
-            elif choice == 'each':
-                fit = ImageFitDialog(path, need, f'page {i + 1}', self)
-                if fit.exec() != QDialog.DialogCode.Accepted or not fit.result_path:
-                    continue
-                new = fit.result_path
-            else:
-                return
-            item.setData(Qt.ItemDataRole.UserRole, new)
-            item.setIcon(QIcon(QPixmap(new).scaled(64, 64, Qt.AspectRatioMode.KeepAspectRatio,
-                                                   Qt.TransformationMode.SmoothTransformation)))
-            self._busy_tick()
+            if path and not item.data(self.CROP_ROLE) and image_fit.size_of(path) not in (None, need):
+                item.setData(self.CROP_ROLE, dict(image_fit.CROP))
+
+    def _adjust_page(self, r):
+        """Choose which part of a full-page picture shows."""
+        item = self.pages.item(r)
+        dlg = ImageFitDialog(item.data(Qt.ItemDataRole.UserRole), self._page_size(), f'page {r + 1}', self,
+                             crop=item.data(self.CROP_ROLE))
+        if dlg.exec() == QDialog.DialogCode.Accepted:
+            item.setData(self.CROP_ROLE, dlg.crop)
+            self._pages_changed()
+            self._refresh_live()
 
     def _add_images(self):
         files, _ = QFileDialog.getOpenFileNames(self, 'Choose page images', self.settings.value('img_dir', ''),
                                                 'Images (*.png *.jpg *.jpeg *.webp *.bmp *.tif *.tiff)')
         book = self._book() if self.books else {}
         need = required_size(book, 'page') if book else None
-        wrong = [p for p in files if need and check_size(book, 'page', p)]
-        choice = None
-        if wrong:
-            choice = self._ask_adjust(len(wrong), len(files), need)
+        bad = [p for p in files if image_fit.size_of(p) is None]
         for path in files:
-            if path in wrong:
-                if choice == 'auto':
-                    path = auto_adjust(path, need)
-                elif choice == 'each':
-                    fit = ImageFitDialog(path, need, f'page {self.pages.count() + 1}', self)
-                    if fit.exec() != QDialog.DialogCode.Accepted or not fit.result_path:
-                        continue
-                    path = fit.result_path
-                else:
-                    continue
-            self._add_page_item(path, at=self._next_slot())     # the next empty page
+            if path not in bad:                                  # each on the next empty page, cropped to it
+                self._add_page_item(path, at=self._next_slot(), crop=image_fit.CROP if need else None)
         if files:
             self.settings.setValue('img_dir', str(Path(files[0]).parent))
         self._pages_changed()
+        if bad:
+            self.status.setText('Could not be opened as a picture: ' + ', '.join(Path(p).name for p in bad))
+        elif files and need:
+            self.status.setText('The pictures are cropped to the page. Right-click the pages to move or zoom one.')
 
     def _add_blank(self):
         """One more sheet of paper: two blank pages at the end of the book."""
@@ -1978,6 +1977,8 @@ class Studio(QMainWindow):
             a.setEnabled(r > 0)
             a = sub.addAction('Move it one page later', lambda r=r: self._swap_pages(r, r + 1))
             a.setEnabled(r + 1 < self.pages.count())
+            if self.pages.item(r).data(Qt.ItemDataRole.UserRole) and required_size(self._book(), 'page'):
+                sub.addAction('Move or zoom the picture…', lambda r=r: self._adjust_page(r))
             sub.addAction('Make it blank (keep the page)', lambda r=r: self._blank_page(r))
             sub.addAction('Remove it (the pages after it move up)', lambda r=r: self._remove_page_at(r))
         menu.addSeparator()
@@ -1998,6 +1999,7 @@ class Studio(QMainWindow):
         for role in (Qt.ItemDataRole.UserRole, self.TEXT_ROLE):
             item.setData(role, '')
         item.setData(self.LAYERS_ROLE, [])
+        item.setData(self.CROP_ROLE, None)
         item.setIcon(QIcon())
         self._pages_changed()
 
@@ -2029,7 +2031,8 @@ class Studio(QMainWindow):
     def _page_state(self, r):
         item = self.pages.item(r)
         return {'path': item.data(Qt.ItemDataRole.UserRole) or '', 'text': item.data(self.TEXT_ROLE) or '',
-                'fit': copy.deepcopy(item.data(self.FIT_ROLE)), 'layers': copy.deepcopy(item.data(self.LAYERS_ROLE) or [])}
+                'fit': copy.deepcopy(item.data(self.FIT_ROLE)), 'crop': copy.deepcopy(item.data(self.CROP_ROLE)),
+                'layers': copy.deepcopy(item.data(self.LAYERS_ROLE) or [])}
 
     def _put_page_state(self, r, st):
         item = self.pages.item(r)
@@ -2038,6 +2041,7 @@ class Studio(QMainWindow):
         if st.get('fit') is not None:
             item.setData(self.FIT_ROLE, copy.deepcopy(st['fit']))
         item.setData(self.LAYERS_ROLE, copy.deepcopy(st['layers']))
+        item.setData(self.CROP_ROLE, copy.deepcopy(st.get('crop')))
         item.setIcon(QIcon(QPixmap(st['path']).scaled(64, 64, Qt.AspectRatioMode.KeepAspectRatio,
                                                       Qt.TransformationMode.SmoothTransformation))
                      if st['path'] else QIcon())
@@ -2285,7 +2289,7 @@ class Studio(QMainWindow):
                 if image and not Path(image).exists():
                     lost.append({'row': n, 'old': image, 'layer': None, 'at': 0})
                     image = None
-                self._add_page_item(image, p.get('text', ''), layers)
+                self._add_page_item(image, p.get('text', ''), layers, crop=p.get('crop'))
             elif not p or Path(p).exists():
                 self._add_page_item(p)
             else:
