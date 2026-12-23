@@ -14,15 +14,23 @@ Older versions: git log -p -- HANDOFF.md. Before that: the handoffs folder (H = 
 - Never lose their work or ask twice for the same pictures (F011, F014). Undo covers everything (F004).
 - Tokens are limited: the owner watches and judges animations and tests the app (F001).
 - Opening screen: "too much brightness in the background of the logo … it doesn't blend well" (2026-12-23).
+- Ready-made book types (2026-12-23): "Arthur Morgan diary type", "a normal rich poor type book, how it looks when it's
+  printed" (read as: a printed paperback like Rich Dad Poor Dad), "maybe the Bible a little bigger". Still 20 pages, sizes
+  still changeable. Pictures must crop to the chosen book inside the program, never stretched.
 - The strap may cover the logo; a cover with a smaller logo at the top is to come from HENRY IV (F018).
 
 ## Current state
-- NOT PUSHED: 830205b (new layout), 8f95a16, 395aa0a, 75e7e5a (glow) and this file, branch fix/closeup-zoom-500. Nothing merged
+- NOT PUSHED: 4791096 (book types, crops) and this file, branch feature/book-types, which stands on 830205b (new layout),
+  8f95a16, 395aa0a, 75e7e5a (glow), 8ceeaaa of fix/closeup-zoom-500, also not pushed. Nothing merged
   into main, APP_VERSION still 0.31.0, no release.
 - Installed in %LOCALAPPDATA%\Programs\MotionCraft on 2026-12-23. Backup beside it:
-  MotionCraft-0.31.0-backup-20261223-1104. Roll back: close MotionCraft, copy that folder's content over it.
+  MotionCraft-0.31.0-backup-20261223-1250. Roll back: close MotionCraft, copy that folder's content over it.
+
+- **Book sizes: `resources/book_types.json`** (name, page and cover cm, board and paper mm, kind, source, what is a guess).
+  The hand animations are tested on exactly these: change a number there only together with the Blender session.
 
 ## Open: the owner tests or decides
+8. Book types and crops in the real app: pick a type, own cover, spine, page and two-page picture, then another type.
 1. The new layout in the real app (seen by HENRY II only in hidden pictures): menus, eyes, page list, hands on.
 2. Push / merge to main / release.
 7. The fainter glow on the opening screen (intro.py: GLOW, GLOW_REACH).
@@ -47,6 +55,11 @@ Older versions: git log -p -- HANDOFF.md. Before that: the handoffs folder (H = 
 - Projects saved before H013 have no "by hand" flag, so their steps are rebuilt.
 
 ## Decisions that still hold
+- Crops: the original and its crop are kept (`image_crops` + `<place>_original.*` in the book folder; `crop` per page in a
+  project; `fill` on a picture across pages). Cropped copies are remade from them (cache\crops, keeps 400), never cropped twice.
+  The app's own paper, leather and spine still take any shape (plain surfaces). Old pages keep their look until the size changes.
+- Covers can't be exactly as small as the pages (min_cover) nor thinner than 1 mm, so the paperbacks are 1 mm boards, stiff.
+- paper_mm: too thick or thin makes closing pages cut into each other (Bible at 1.0, square at 0.5 did); test_book_types checks it.
 - Scene tab: one `_scene_row` per thing in the shot, its settings below. No "Add to scene" button and no eye for the
   book until they do something. The steps list stays first in the Animation tab.
 - Hands: size, skin and sleeve are one setting for both; the left hand needs the right one. No hands in cinematic.
@@ -62,6 +75,9 @@ Older versions: git log -p -- HANDOFF.md. Before that: the handoffs folder (H = 
 - Tests and scripts that open the window: `import conftest` before `import app` (throwaway settings, data, projects).
 
 ## Last 5 sessions (newest first; drop the oldest)
+- 2026-12-23 HENRY II: book types and automatic crops (SPEC-005 of 3D hands needs the sizes). The old size list (A5, pocket
+  notebook, tall, wide) and "stretch" are gone. Open source: nothing better than our own crop window. Security: a book's
+  crop file is only read from its own folder; no new network or permissions. No open item closed. Lesson: none.
 - 2026-12-23 HENRY II: fainter glow behind the opening logo, as in StrokeScribe; built and installed. Security: nothing new.
   No open item closed. Lesson: none.
 - 2026-12-23 HENRY II: tests can no longer reach the real settings (conftest.py replaces QSettings; done and off the list).
@@ -70,4 +86,3 @@ Older versions: git log -p -- HANDOFF.md. Before that: the handoffs folder (H = 
   "Last work" in Documents\MotionCraft Projects; restored from the copy made just before (lesson in files-and-tests.md).
   Done and gone from the list: Hand section starts folded (H011; it is in the Scene tab now), smoke test failure (H005).
 - 2026-12-22 HENRY II: StrokeScribe look, opens maximized, opening screen (H022, H023).
-- 2026-12-17 HENRY I: zoom to 500 %, first save asks for a name (H021).
