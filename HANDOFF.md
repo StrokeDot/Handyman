@@ -1,4 +1,4 @@
-Written by: HENRY II · Date: 2026-12-23
+Written by: HENRY II · Date: 2026-12-24
 
 # MotionCraft: living handoff
 Update this one file at the end of a session. Don't add HANDOFF-0NN or FEEDBACK-0NN files.
@@ -18,9 +18,10 @@ Older versions: git log -p -- HANDOFF.md. Before that: the handoffs folder (H = 
   printed" (read as: a printed paperback like Rich Dad Poor Dad), "maybe the Bible a little bigger". Still 20 pages, sizes
   still changeable. Pictures must crop to the chosen book inside the program, never stretched.
 - The strap may cover the logo; a cover with a smaller logo at the top is to come from HENRY IV (F018).
+- 2026-12-24: liked the phone openings and wants the same kind here, full screen, "try to give each of them a personality".
 
 ## Current state
-- NOT PUSHED: 4791096 (book types, crops) and this file, branch feature/book-types, which stands on 830205b (new layout),
+- NOT PUSHED: 74f491b, 4791096 (book types, crops) and this file, branch feature/book-types, which stands on 830205b (new layout),
   8f95a16, 395aa0a, 75e7e5a (glow), 8ceeaaa of fix/closeup-zoom-500, also not pushed. Nothing merged
   into main, APP_VERSION still 0.31.0, no release.
 - Installed in %LOCALAPPDATA%\Programs\MotionCraft on 2026-12-23. Backup beside it:
@@ -38,6 +39,7 @@ Older versions: git log -p -- HANDOFF.md. Before that: the handoffs folder (H = 
 4. Move the installed app to D:\Programs\MotionCraft? Needs an installer change and a release. (H002)
 5. Old DeepSeek checkout and test_arrangement.py: keep? (H002)
 6. logs\live_view.log is 79 MB and never trimmed; ask before deleting, and give it a size limit. (H016)
+- New opening (2026-12-24): a light opens a book, pages race, the screen turns like a page. Checked only as drawings, never seen on his real screen. `intro.py`, `test_intro.py`. Installed. Undo: `%LOCALAPPDATA%\Programs\MotionCraft-0.31.0-backup-20261224-0640`.
 
 ## Open: to do or find out
 1. Pen and other objects in the shot, then a timeline with one row per object (mockup 2). Not started.
@@ -75,6 +77,7 @@ Older versions: git log -p -- HANDOFF.md. Before that: the handoffs folder (H = 
 - Tests and scripts that open the window: `import conftest` before `import app` (throwaway settings, data, projects).
 
 ## Last 5 sessions (newest first; drop the oldest)
+- 2026-12-24 II: own opening, installed. Security: nothing new. Known failure stays: `test_first_visible_right_sheet_stays_above_the_resting_block`.
 - 2026-12-23 HENRY II: book types and automatic crops (SPEC-005 of 3D hands needs the sizes). The old size list (A5, pocket
   notebook, tall, wide) and "stretch" are gone. Open source: nothing better than our own crop window. Security: a book's
   crop file is only read from its own folder; no new network or permissions. No open item closed. Lesson: none.
