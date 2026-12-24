@@ -1,0 +1,5 @@
+QFSFileEngine::open: No file name specified
+GL: b'llvmpipe (LLVM 22.1.2, 256 bits)' / b'4.6 (Compatibility Profile) Mesa 26.2.4-1ubuntu1~26.04.1'
+drag: turn 0 -> 21
+play 1 s at 1x: frame 24.8 (fps 30.0)
+play 0.5 s at 2x: +33.7 frames

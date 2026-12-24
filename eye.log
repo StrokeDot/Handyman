@@ -1,0 +1,27 @@
+00:00.420  cycles           | WARNING CUEW initialization failed: Error opening the library
+00:00.421  cycles           | WARNING HIPEW initialization failed: Error opening HIP dynamic library
+INFO Cycles on CPU (no GPU found)
+INFO Cycles tuned: 24 samples (adaptive), persistent data, denoiser OPENIMAGEDENOISE
+TOTAL 7
+00:11.369  render           | Saved: 'out/eye/frame_000000.png'
+PROGRESS 1 7
+00:21.703  render           | Saved: 'out/eye/frame_000001.png'
+PROGRESS 2 7
+00:31.431  render           | Saved: 'out/eye/frame_000002.png'
+PROGRESS 3 7
+00:40.902  render           | Saved: 'out/eye/frame_000003.png'
+PROGRESS 4 7
+00:50.593  render           | Saved: 'out/eye/frame_000004.png'
+PROGRESS 5 7
+01:00.066  render           | Saved: 'out/eye/frame_000005.png'
+PROGRESS 6 7
+01:09.309  render           | Saved: 'out/eye/frame_000006.png'
+PROGRESS 7 7
+DONE
+Blender 5.3.1 (hash 6dba84d904e6 built 2026-12-08 01:31:17)
+
+Blender quit
+/home/runner/work/Handyman/Handyman/journal_scene.py:37: DeprecationWarning: 'Material.use_nodes' is expected to be removed in Blender 6.0
+  mat.use_nodes = True
+/home/runner/work/Handyman/Handyman/journal_scene.py:658: DeprecationWarning: 'World.use_nodes' is expected to be removed in Blender 6.0
+  world.use_nodes = True
