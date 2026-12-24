@@ -22,8 +22,7 @@ Older versions: git log -p -- HANDOFF.md. Before that: the handoffs folder (H = 
 - 2026-12-24 on the opening: "7.5 out of 10 ... Very nice". The app loads long, so it may last longer; book to logo "more smooth".
 
 ## Current state
-- NOT PUSHED: bae0896, 74f491b, 4791096 (book types, crops) and this file, branch feature/book-types, which stands on 830205b (new layout),
-  8f95a16, 395aa0a, 75e7e5a (glow), 8ceeaaa of fix/closeup-zoom-500, also not pushed. Nothing merged
+- Pushed 2026-12-24 by HENRY II on the owner's OK: up to `66af306`, branch feature/book-types (public repo Handyman). Nothing merged
   into main, APP_VERSION still 0.31.0, no release.
 - Installed in %LOCALAPPDATA%\Programs\MotionCraft on 2026-12-23. Backup beside it:
   MotionCraft-0.31.0-backup-20261223-1250. Roll back: close MotionCraft, copy that folder's content over it.
