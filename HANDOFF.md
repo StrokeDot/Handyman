@@ -20,24 +20,21 @@ Older versions: git log -p -- HANDOFF.md. Before that: the handoffs folder (H = 
 - The strap may cover the logo; a cover with a smaller logo at the top is to come from HENRY IV (F018).
 - 2026-12-24: liked the phone openings and wants the same kind here, full screen, "try to give each of them a personality".
 - 2026-12-24 on the opening: "7.5 out of 10 ... Very nice". The app loads long, so it may last longer; book to logo "more smooth".
-
 - **Book templates (2026-12-24):** "we need to build already the templates for the books. They have to be fixed for the program":
   small Bible, big Bible ("same can be for religious book"), normal paper book, diary. Then their own hands on them.
 
 ## Current state
-- **NOT PUSHED, branch feature/book-templates** (own folder D:\Programs\MotionCraft-book-templates, cut from feature/book-types;
+- NOT PUSHED: 8a794b4, 8be48fb and this file, **branch feature/book-templates** (own folder D:\Programs\MotionCraft-book-templates, cut from feature/book-types;
   not merged into anything). The four templates stand first in "Book type" (Change book design). New per book: `block_mm`
-  (all the paper) and `soft_cover`. HASHES
+  (all the paper) and `soft_cover`.
 - **Thick books** (`journal_geom`, "thick books"): BK = the still paper, SPLIT = share of it on the left, set per frame from
   `scene.block_split` (where the cover opens; changes only while closed). BK = 0: every old book, same path and same pixels.
   Also in journal_live `_thick_book` and journal_scene `pose_thick`. Checked: tests in test_book_types, 5 frames old = new.
-- INSTALLED
-- NOT PUSHED: bae0896, 74f491b, 4791096 (book types, crops) and this file, branch feature/book-types, which stands on 830205b (new layout),
+- Installed in %LOCALAPPDATA%\Programs\MotionCraft on 2026-12-24 08:40, built from that folder, not opened by HENRY II.
+  Roll back: close MotionCraft, copy the content of MotionCraft-0.31.0-backup-20261224-0840 (beside it) over it.
+- Also not pushed: bae0896, 74f491b, 4791096 (book types, crops) and this file, branch feature/book-types, which stands on 830205b (new layout),
   8f95a16, 395aa0a, 75e7e5a (glow), 8ceeaaa of fix/closeup-zoom-500, also not pushed. Nothing merged
   into main, APP_VERSION still 0.31.0, no release.
-- Installed in %LOCALAPPDATA%\Programs\MotionCraft on 2026-12-23. Backup beside it:
-  MotionCraft-0.31.0-backup-20261223-1250. Roll back: close MotionCraft, copy that folder's content over it.
-
 - **Book sizes: `resources/book_types.json`** (name, page and cover cm, board and paper mm, kind, source, what is a guess).
   The hand animations are tested on exactly these: change a number there only together with the Blender session.
   The first four = 3D hands `setup\book_sizes\templates4.json`. Books saved as the old "Bible" or "Paperback" keep their look.
@@ -59,7 +56,7 @@ Older versions: git log -p -- HANDOFF.md. Before that: the handoffs folder (H = 
 ## Open: to do or find out
 1. Pen and other objects in the shot, then a timeline with one row per object (mockup 2). Not started.
 2. Hand quality: arm placement, page through the fingers mid-turn, the flip at the grab, release and return. (H001)
-0. **Their own hands on the diary template** (SPEC-006 step 6 in 3D hands): `templates\templates.json`, 48 clips, each with hands,
+0. **Their own hands on the diary template** (SPEC-006 step 6 in 3D hands): `templates\templates.json`, 48 clips (46 to use), each with hands,
    covers, 10 sheets and strap per frame. Not started: needs a clip player in journal_scene, beside the glove. Skip `"use": false`.
    The paper cover does not bend yet; the leather strip inside a thick book has a flat colour in the live view.
 3. Use the owner's own hands: live_hands.py and hand_scene.py need per-point skin colour and folds. (H019)
