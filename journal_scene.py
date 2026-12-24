@@ -299,7 +299,7 @@ def board_mesh(name, rad=0.035, seg=6):
 
 def bevel(ob, width=0.010, segs=3):
     m = ob.modifiers.new('Bevel', 'BEVEL')
-    m.width = min(width, 0.3 * G.TB)
+    m.width = min(width, 0.3 * G.TB) if G.SOFT or G.BK > 0.0 else width
     m.segments = segs
     m.limit_method = 'ANGLE'
     m.harden_normals = False
@@ -520,7 +520,7 @@ def build(job):
     # the back of the text block only shows through the gutter between the pages: deep shadow, like
     # the live view's thin dark line (a lit mid-brown read as a brown band down the middle)
     m_core = color_material('TextBlockBack', (0.018, 0.011, 0.007), 1.0, noise=0.1)
-    if G.SOFT:                                 # a paper cover is glued to the pages: paper up to the spine
+    if G.BK > 0.0 or G.SOFT:                   # a thick book: folded paper up to the spine, no black hole
         m_core = color_material('TextBlockBack', (0.42, 0.33, 0.20), 0.95, noise=0.15)
     paper = book.get('paper_image')
     paper_odd = book.get('paper_odd_image') or paper

@@ -147,7 +147,7 @@ class JournalPreview:
             self._mesh(*hinge, None, tuple(leather_rgb))
         back = self._kept(('back',) + state, lambda: self._hollow())
         gl.glDisable(gl.GL_LIGHTING)
-        self._mesh(*back, None, tuple(np.array(paper_rgb) * 0.62) if G.SOFT else (0.05, 0.035, 0.025))
+        self._mesh(*back, None, tuple(np.array(paper_rgb) * (0.70, 0.60, 0.44)))
         gl.glEnable(gl.GL_LIGHTING)
 
     def _kept(self, key, make):
@@ -194,7 +194,7 @@ class JournalPreview:
         self._mesh(v, n, np.concatenate([top, bottom]), page, (1, 1, 1) if page else tuple(paper_rgb), uv)
         lines = uv.copy()
         lines[:, 1] *= G.block_height(side) / 0.10          # the same fine lines on a thin and a thick pile
-        self._mesh(v, n, edge, self._line_texture(), tuple(np.array(paper_rgb) * 0.95), lines)
+        self._mesh(v, n, edge, self._line_texture(), tuple(np.array(paper_rgb) * (1.05, 0.92, 0.70)), lines)
 
     def _line_texture(self):
         """Fine uneven lines: many thin pages seen from their edge."""

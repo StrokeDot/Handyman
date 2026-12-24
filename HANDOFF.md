@@ -21,7 +21,17 @@ Older versions: git log -p -- HANDOFF.md. Before that: the handoffs folder (H = 
 - 2026-12-24: liked the phone openings and wants the same kind here, full screen, "try to give each of them a personality".
 - 2026-12-24 on the opening: "7.5 out of 10 ... Very nice". The app loads long, so it may last longer; book to logo "more smooth".
 
+- **Book templates (2026-12-24):** "we need to build already the templates for the books. They have to be fixed for the program":
+  small Bible, big Bible ("same can be for religious book"), normal paper book, diary. Then their own hands on them.
+
 ## Current state
+- **NOT PUSHED, branch feature/book-templates** (own folder D:\Programs\MotionCraft-book-templates, cut from feature/book-types;
+  not merged into anything). The four templates stand first in "Book type" (Change book design). New per book: `block_mm`
+  (all the paper) and `soft_cover`. HASHES
+- **Thick books** (`journal_geom`, "thick books"): BK = the still paper, SPLIT = share of it on the left, set per frame from
+  `scene.block_split` (where the cover opens; changes only while closed). BK = 0: every old book, same path and same pixels.
+  Also in journal_live `_thick_book` and journal_scene `pose_thick`. Checked: tests in test_book_types, 5 frames old = new.
+- INSTALLED
 - NOT PUSHED: bae0896, 74f491b, 4791096 (book types, crops) and this file, branch feature/book-types, which stands on 830205b (new layout),
   8f95a16, 395aa0a, 75e7e5a (glow), 8ceeaaa of fix/closeup-zoom-500, also not pushed. Nothing merged
   into main, APP_VERSION still 0.31.0, no release.
@@ -30,8 +40,11 @@ Older versions: git log -p -- HANDOFF.md. Before that: the handoffs folder (H = 
 
 - **Book sizes: `resources/book_types.json`** (name, page and cover cm, board and paper mm, kind, source, what is a guess).
   The hand animations are tested on exactly these: change a number there only together with the Blender session.
+  The first four = 3D hands `setup\book_sizes\templates4.json`. Books saved as the old "Bible" or "Paperback" keep their look.
 
 ## Open: the owner tests or decides
+9. The four templates: thickness, opening at the start / middle / end, closing after some pages, the paper book's cover.
+   To decide: Bible hard or soft leather, ribbon or not. Then push / merge.
 8. Book types and crops in the real app: pick a type, own cover, spine, page and two-page picture, then another type.
 1. The new layout in the real app (seen by HENRY II only in hidden pictures): menus, eyes, page list, hands on.
 2. Push / merge to main / release.
@@ -46,6 +59,9 @@ Older versions: git log -p -- HANDOFF.md. Before that: the handoffs folder (H = 
 ## Open: to do or find out
 1. Pen and other objects in the shot, then a timeline with one row per object (mockup 2). Not started.
 2. Hand quality: arm placement, page through the fingers mid-turn, the flip at the grab, release and return. (H001)
+0. **Their own hands on the diary template** (SPEC-006 step 6 in 3D hands): `templates\templates.json`, 48 clips, each with hands,
+   covers, 10 sheets and strap per frame. Not started: needs a clip player in journal_scene, beside the glove. Skip `"use": false`.
+   The paper cover does not bend yet; the leather strip inside a thick book has a flat colour in the live view.
 3. Use the owner's own hands: live_hands.py and hand_scene.py need per-point skin colour and folds. (H019)
 4. Hands take no part in Go to page, close and reopen steps (H009, H015); the glove does not close on the strap (H020).
 5. test_sheet_layout.py::test_first_visible_right_sheet_stays_above_the_resting_block fails (since before H006).
@@ -62,7 +78,7 @@ Older versions: git log -p -- HANDOFF.md. Before that: the handoffs folder (H = 
 - Crops: the original and its crop are kept (`image_crops` + `<place>_original.*` in the book folder; `crop` per page in a
   project; `fill` on a picture across pages). Cropped copies are remade from them (cache\crops, keeps 400), never cropped twice.
   The app's own paper, leather and spine still take any shape (plain surfaces). Old pages keep their look until the size changes.
-- Covers can't be exactly as small as the pages (min_cover) nor thinner than 1 mm, so the paperbacks are 1 mm boards, stiff.
+- Hard covers can't be as small as the pages (min_cover); soft ones can (`soft_cover`, from 0.2 mm). The pocket paperback is still a 1 mm board.
 - paper_mm: too thick or thin makes closing pages cut into each other (Bible at 1.0, square at 0.5 did); test_book_types checks it.
 - Scene tab: one `_scene_row` per thing in the shot, its settings below. No "Add to scene" button and no eye for the
   book until they do something. The steps list stays first in the Animation tab.
@@ -79,6 +95,8 @@ Older versions: git log -p -- HANDOFF.md. Before that: the handoffs folder (H = 
 - Tests and scripts that open the window: `import conftest` before `import app` (throwaway settings, data, projects).
 
 ## Last 5 sessions (newest first; drop the oldest)
+- 2026-12-24 II (3): four book templates, still page block, soft cover. 244 tests pass, the one known failure stays. Security: only
+  numbers read from the book file, limited (block 80 mm at most); no new network, files or permissions. No open item closed. Lesson: none.
 - 2026-12-24 II (2): opening polished from his ranking, installed; 15 ms clock. Security: nothing new. Same one known test failure.
 - 2026-12-24 II: own opening, installed. Security: nothing new. Known failure stays: `test_first_visible_right_sheet_stays_above_the_resting_block`.
 - 2026-12-23 HENRY II: book types and automatic crops (SPEC-005 of 3D hands needs the sizes). The old size list (A5, pocket
@@ -91,4 +109,3 @@ Older versions: git log -p -- HANDOFF.md. Before that: the handoffs folder (H = 
 - 2026-12-23 HENRY II: new layout (830205b). No new network, file or permission use. My hidden-picture script saved over
   "Last work" in Documents\MotionCraft Projects; restored from the copy made just before (lesson in files-and-tests.md).
   Done and gone from the list: Hand section starts folded (H011; it is in the Scene tab now), smoke test failure (H005).
-- 2026-12-22 HENRY II: StrokeScribe look, opens maximized, opening screen (H022, H023).

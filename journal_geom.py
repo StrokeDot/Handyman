@@ -381,8 +381,9 @@ def hinge_strip(side):
     """(HINGE_N, 2): the end paper from the crest down to the board, under the lowest page, so there
     is no hole beside a thin half."""
     h = _thick(THETA_OPEN if COVER_THETA is None else COVER_THETA, TURNED)
-    a = h[side]
-    p, ang = _thick_leaf(side, a['height'], half=h)
+    a = dict(h[side])
+    a['drape'] = max(0.30, 0.7 * a['drape'])             # steeper than the pages: it stays under them
+    p, ang = _thick_leaf(side, a['height'], half={side: a})
     x, z = integrate(ang, S, p)
     reach = np.linspace(0.0, min(0.95, a['drape'] + 0.02), HINGE_N)
     line = np.stack([np.interp(reach, S, x), np.interp(reach, S, z)], axis=1)
