@@ -2,8 +2,7 @@
 import os
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
-from PySide6.QtCore import QPointF, Qt
-from PySide6.QtGui import QImage, QPainter, QPolygonF
+from PySide6.QtGui import QImage, QPainter
 from PySide6.QtWidgets import QApplication
 
 import intro as opening
@@ -36,18 +35,32 @@ def test_every_stage_draws_something_new():
         assert all(a != b for a, b in zip(seen, seen[1:])), size
 
 
-def test_the_opening_only_grows_and_ends_with_nothing_left():
+def test_the_page_turns_from_the_right_and_leaves_nothing_behind():
     for size in ((1280, 720), (3440, 1440), (800, 1280)):
         screen = _screen(*size)
+        screen.progress = 1.0
+        screen.lay_on_page()
         w, h = size
-        spots = [(x, y) for x in (1, w // 4, w // 2, w - 2) for y in (1, h // 2, h - 2)]
-        before = -1
-        for i in range(1, 21):
-            hole = QPolygonF(opening.opening_hole(screen, i / 20))
-            open_now = sum(hole.containsPoint(QPointF(*q), Qt.FillRule.WindingFill) for q in spots)
-            assert open_now >= before, (size, i)
-            before = open_now
-        assert before == len(spots), size
+        free = []
+        for t in (0.02, 0.25, 0.4, 0.55, 0.7, 0.85, 1.0):
+            screen.opened = t
+            image = QImage(w, h, QImage.Format.Format_ARGB32_Premultiplied)
+            image.fill(0)
+            p = QPainter(image)
+            screen.draw(p)
+            p.end()
+            row = [image.pixelColor(x, h // 2).alpha() < 255 for x in range(2, w, 7)]
+            assert row == sorted(row), (size, t)         # page on the left, program on the right, no gap between two strips
+            free.append(sum(row))
+        assert free == sorted(free) and free[0] <= 2 and free[-1] == len(row), (size, free)
+        assert image.pixelColor(3, 3).alpha() == 0 == image.pixelColor(w - 3, h - 3).alpha()
+
+
+def test_the_page_keeps_its_width():
+    for t in (0.1, 0.4, 0.8):
+        curve = opening.page_curve(t, 0.0)
+        length = sum(((b[0] - a[0]) ** 2 + (b[1] - a[1]) ** 2) ** 0.5 for a, b in zip(curve, curve[1:]))
+        assert abs(length - 1) < 1e-6 and min(c[1] for c in curve) >= 0
 
 
 def test_a_busy_program_cannot_swallow_the_opening():

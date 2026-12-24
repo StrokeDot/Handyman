@@ -19,13 +19,13 @@ import time
 
 from PySide6.QtCore import QEventLoop, QPointF, QRect, QRectF, Qt, QTimer
 from PySide6.QtGui import (QColor, QFont, QFontMetricsF, QGuiApplication, QImage, QLinearGradient, QPainter, QPainterPath,
-                           QPen, QPixmap, QPolygonF, QRadialGradient, QRegion, QTransform)
+                           QPen, QPixmap, QPolygonF, QRadialGradient, QTransform)
 from PySide6.QtWidgets import QWidget
 
 BACKGROUND = QColor('#0d0b09')
 TEXT = QColor('#f5f5f7')
 STORY_MS = 2800          # the logo is drawn and the name rises
-OPEN_MS = 760            # the screen opens onto the program
+OPEN_MS = 1500           # the page turns onto the program
 LONGEST_WAIT = 3.6       # never wait longer than this for the story itself
 CALM = 0.3               # the program must have been free this long before the screen opens
 LONGEST_CALM = 5.0       # but the logo never waits longer than this for it
@@ -121,6 +121,7 @@ LEAVES = 6
 
 # The book in the logo picture: where the drawn book's own directions and middle must end up on it.
 IN_LOGO = (0.649, -0.188, 0.268, 0.589, -1.0, 5.4)
+IN_SIZE = math.sqrt(IN_LOGO[0] * IN_LOGO[3] - IN_LOGO[1] * IN_LOGO[2])      # how large that is, beside the drawn one
 RESTING = 0.225                  # the raised page of the logo: how far that leaf has turned
 # The streak of light in the logo, measured on the picture (1000 parts).
 STREAK = [((x - 500) * LOGO / 1000, (y - 500) * LOGO / 1000) for x, y in
@@ -146,7 +147,8 @@ def _book(p, t):
     # it unfolds from its spine where the light arrives, then lies down exactly on the book of the logo
     grow, lie = ease_out(part(t, 0.10, 0.25)), ease_in_out(part(t, 0.46, 0.72))
     turned = math.radians(TILT)
-    first = (math.cos(turned), math.sin(turned), -math.sin(turned), math.cos(turned), 0.0, 0.0)
+    # from the start in the size of the logo's own book: it may tilt, but never zoom
+    first = (IN_SIZE * math.cos(turned), IN_SIZE * math.sin(turned), -IN_SIZE * math.sin(turned), IN_SIZE * math.cos(turned), 0.0, 0.0)
     now = [a + (b - a) * lie for a, b in zip(first, IN_LOGO)]
     p.setTransform(QTransform(*now), True)
     p.scale(0.05 + 0.95 * grow, 1)
@@ -226,8 +228,6 @@ def story(p, intro, t, centre):
     seal = part(t, 0.68, 0.86)
     p.save()
     p.translate(middle)
-    swell = 1 + 0.035 * math.sin(math.pi * part(t, 0.70, 0.94)) ** 2      # book and logo breathe as one
-    p.scale(swell, swell)
     if t > 0.1:
         light(p, QPointF(0, 0), 210, intro.accent, 0.08 * part(t, 0.1, 0.4))
     # The drawn book lies exactly on the book of the logo, so the picture can grow in over it:
@@ -256,41 +256,126 @@ def story(p, intro, t, centre):
     rising_name(p, intro.name, intro.font_, centre.x(), centre.y() + 106, part(t, 0.76, 1.0), TEXT)
 
 
-def _fold(intro, t):
-    """Where the turning screen is bent: top and bottom of the line, moving right to left."""
+# The page turn. The whole screen is the right-hand page of a book: bound along its left edge, lifted at the lower right
+# corner, bent over, and laid down to the left, out of sight. Seen from above by a camera CAMERA screen widths away.
+STRIPS = 120                     # so many that one plain colour each looks like a smooth bend: far faster than gradients
+CAMERA = 2.3
+EDGE_LEADS = 0.85                # how much earlier the free edge turns than the bound one: this bends the page
+CORNER_LEADS = 0.10              # and how much earlier its lower corner
+
+
+def page_curve(t, lead):
+    """The page from its bound edge to its free one, seen from the side: (along the screen, height, angle), widths of 1."""
+    # the last part of the turn happens out of sight, left of the screen: the clock ends just before it
+    clock = (0.65 * t + 0.35 * ease_open(t)) * (0.62 + EDGE_LEADS + CORNER_LEADS) + lead - CORNER_LEADS
+    x = up = 0.0
+    out = [(0.0, 0.0, 0.0)]
+    for i in range(STRIPS):
+        s = (i + 0.5) / STRIPS
+        a = math.pi * ease_open(max(0.0, min(1.0, clock - EDGE_LEADS * (1 - s))))
+        x += math.cos(a) / STRIPS
+        up += math.sin(a) / STRIPS
+        out.append((x, up, a))
+    return out
+
+
+def page_lines(w, h, t):
+    """The same page on the screen: its upper and its lower outline."""
+    lines = []
+    for lead, y in ((0.0, 0.0), (CORNER_LEADS, float(h))):
+        line = []
+        for x, up, _a in page_curve(t, lead):
+            near = CAMERA / (CAMERA - up)
+            line.append(QPointF(w / 2 + (x * w - w / 2) * near, h / 2 + (y - h / 2) * near))
+        lines.append(line)
+    return lines
+
+
+def page_color(a, front):
+    """The page's colour where it stands at this angle: the dark screen in front, paper on its back."""
+    if front:
+        shine = math.sin(a) ** 2
+        return QColor(round(13 + 44 * shine), round(11 + 36 * shine), round(9 + 27 * shine))
+    # paper: darkest in the bend, lighter where it lies towards us
+    lit = 0.30 + 0.46 * max(0.0, -math.cos(a)) ** 0.8
+    return QColor(*(round(c * lit) for c in (243, 228, 198)))
+
+
+def _logo_on_page(p, intro, upper, lower, pieces):
+    """What was on the screen goes along on the page."""
+    w, h, front, place = intro.width(), intro.height(), intro.front, intro.front_at
+    ratio, high = front.devicePixelRatio(), place.height()
+    for first, last in pieces:
+        x0, x1 = max(place.left(), w * first / STRIPS), min(place.right(), w * last / STRIPS)
+        if x1 <= x0:
+            continue
+        q = upper[first], upper[last], lower[last], lower[first]
+
+        def at(x, y):
+            k, d = (x * STRIPS / w - first) / (last - first), y / h
+            top, low = q[0] + (q[1] - q[0]) * k, q[3] + (q[2] - q[3]) * k
+            return top + (low - top) * d
+        # a piece this narrow is as good as a parallelogram, and that is drawn ten times faster
+        y0, y1 = place.top(), place.bottom()
+        o, u, v = at(x0, (y0 + y1) / 2), at(x1, (y0 + y1) / 2), at((x0 + x1) / 2, y1) - at((x0 + x1) / 2, y0)
+        wide = x1 - x0
+        more = min(2.5, place.right() - x1)                        # it runs on a little under the next piece
+        p.save()
+        p.setTransform(QTransform((u - o).x() / wide, (u - o).y() / wide, v.x() / high, v.y() / high, o.x(), o.y()), True)
+        p.drawPixmap(QRectF(0, -high / 2, wide + more, high), front,
+                     QRectF((x0 - place.left()) * ratio, 0, (wide + more) * ratio, front.height()))
+        p.restore()
+
+
+def opening(p, intro, t):
+    """The screen turns over like the page of a book; the program lies under it."""
     w, h = intro.width(), intro.height()
-    slant = 0.34 * h * math.sin(math.pi * min(1.0, t + 0.12))
-    x = w * 1.02 - w * 1.32 * ease_open(t)
-    return x + slant, x - slant * 0.35
-
-
-def opening_hole(intro, t):
-    """The whole screen turns over like a page; the program lies under it."""
-    top, bottom = _fold(intro, t)
-    w, h = intro.width(), intro.height()
-    return QPolygonF([QPointF(top, 0), QPointF(w + 2, 0), QPointF(w + 2, h), QPointF(bottom, h)])
-
-
-def opening_edge(p, intro, t, hole):
-    """The part that has come over: the back of the page, in paper colours, with its shadow."""
-    top, bottom = _fold(intro, t)
-    h = intro.height()
-    curl = intro.width() * 0.13 * math.sin(math.pi * min(1.0, 0.12 + t * 0.9))
-    shade = QLinearGradient(QPointF(bottom - curl - 70, h / 2), QPointF(bottom - curl, h / 2))
-    shade.setColorAt(0, QColor(0, 0, 0, 0))
-    shade.setColorAt(1, QColor(0, 0, 0, 150))
+    p.setCompositionMode(QPainter.CompositionMode.CompositionMode_Source)
+    p.fillRect(intro.rect(), QColor(0, 0, 0, round(120 * (1 - ease_open(part(t, 0.1, 0.85))))))     # the program lies in its shade
+    p.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceOver)
+    if t >= 1:
+        return
+    upper, lower = page_lines(w, h, t)
+    angles = [a for _x, _up, a in page_curve(t, CORNER_LEADS / 2)]
     p.setPen(Qt.PenStyle.NoPen)
-    p.setBrush(shade)
-    p.drawPolygon(QPolygonF([QPointF(top - curl - 70, 0), QPointF(top - curl, 0), QPointF(bottom - curl, h),
-                             QPointF(bottom - curl - 70, h)]))
-    normal = QPointF(h, top - bottom)
-    normal /= math.hypot(normal.x(), normal.y())
-    middle = QPointF((top + bottom) / 2, h / 2)
-    paper = QLinearGradient(middle - normal * curl, middle)
-    for at, color in ((0, '#4a3a24'), (0.12, '#94815f'), (0.42, '#cdbd9b'), (0.78, '#8b7752'), (1, '#33271a')):
-        paper.setColorAt(at, QColor(color))
-    p.setBrush(paper)
-    p.drawPolygon(QPolygonF([QPointF(top - curl, 0), QPointF(top + 1, 0), QPointF(bottom + 1, h), QPointF(bottom - curl, h)]))
+    # the shadow it throws beside its furthest bend
+    ends = max(q.x() for q in upper), max(q.x() for q in lower)
+    middle, reach = (ends[0] + ends[1]) / 2, w * 0.16
+    if middle > -reach:
+        shade = QLinearGradient(middle, 0, middle + reach, 0)
+        for i in range(6):
+            shade.setColorAt(i / 5, QColor(0, 0, 0, round(150 * (1 - i / 5) ** 2 * min(1.0, (1 - t) * 4))))
+        p.setBrush(shade)
+        p.drawPolygon(QPolygonF([QPointF(ends[0] - 2, 0), QPointF(ends[0] + reach * 1.2, 0), QPointF(ends[1] + reach * 1.2, h), QPointF(ends[1] - 2, h)]))
+
+    def facing(k):
+        return upper[k + 1].x() + lower[k + 1].x() > upper[k].x() + lower[k].x()
+
+    def pieces(first, last, bend):
+        """Neighbouring strips that lie in one plane, or nearly, taken together."""
+        while first < last:
+            end = first + 1
+            while end < last and abs(angles[end + 1] - angles[first + 1]) < bend:
+                end += 1
+            yield first, end
+            first = end
+
+    fold = next((k for k in range(STRIPS) if not facing(k)), STRIPS)       # from here on we see the back
+    p.setRenderHint(QPainter.RenderHint.Antialiasing, False)       # smooth edges on every strip cost ten times the page itself
+    for start, stop in ((0, fold), (fold, STRIPS)):
+        for first, last in pieces(start, stop, 0.004):
+            q = [upper[first], upper[last], lower[last], lower[first]]
+            if max(k.x() for k in q) >= 0 and min(k.x() for k in q) <= w:
+                over = QPointF(1.2 if start < fold else -1.2, 0)       # a hair wider, so no gap shows between two strips
+                p.setBrush(page_color(angles[first + 1], start < fold))
+                p.drawPolygon(QPolygonF([q[0], q[1] + over, q[2] + over, q[3]]))
+        if start == 0 and intro.front is not None:
+            steep = next((k for k in range(fold) if angles[k + 1] > 1.35), fold)       # seen edge-on, letters would only sparkle
+            _logo_on_page(p, intro, upper, lower, pieces(0, steep, 0.05))
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    # the free edge catches the light
+    p.setPen(QPen(tint('#fff3d6', 0.55 * min(1.0, t * 8)), max(1.0, h / 900)))
+    p.drawLine(upper[-1], lower[-1])
 
 
 # ---- The screen itself, the same in StrokeScribe and MotionCraft --------------------------------
@@ -350,7 +435,7 @@ class Intro(QWidget):
         super().__init__(None, Qt.WindowType.SplashScreen | Qt.WindowType.FramelessWindowHint
                          | Qt.WindowType.WindowStaysOnTopHint)
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
-        self.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)      # the program shows beside the turning page
         self.setWindowTitle(name.title() + ' is opening')
         self.name = name
         self.accent = QColor(accent)
@@ -363,6 +448,7 @@ class Intro(QWidget):
         self.motion = animations_on()
         self.progress = 0.0 if self.motion else 1.0
         self.opened = 0.0
+        self.front, self.front_at = None, QRectF()      # logo and name as they lie on the page that turns
         self._finished = False
         self.anim = Clock(self, STORY_MS, self._moved)
 
@@ -456,20 +542,29 @@ class Intro(QWidget):
             seen[0] = now
             if now - seen[1] >= CALM or now - began > LONGEST_CALM:
                 self.calm.stop()
+                self.lay_on_page()
                 self.end.start()
         self.calm.timeout.connect(look)
         self.calm.start()
 
+    def lay_on_page(self):
+        """Logo and name as one picture without a background, for the page that turns away with them."""
+        side = 330 * self.zoom
+        self.front_at = QRectF(self.width() / 2 - side, self.height() / 2 - side * 0.6, side * 2, side * 1.2)
+        ratio = self.devicePixelRatioF()
+        self.front = QPixmap(round(side * 2 * ratio), round(side * 1.2 * ratio))
+        self.front.setDevicePixelRatio(ratio)
+        self.front.fill(Qt.GlobalColor.transparent)
+        p = QPainter(self.front)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        p.translate(side, side * 0.6)
+        p.scale(self.zoom, self.zoom)
+        story(p, self, 1.0, QPointF(0, 0))
+        p.end()
+
     def _opening(self, value):
         self.opened = float(value)
-        if self.opened <= 0:
-            return
-        hole = QRegion(opening_hole(self, self.opened).toPolygon())
-        left = QRegion(self.rect()).subtracted(hole)
-        if left.isEmpty():                            # an empty mask would mean "show everything"
-            self.hide()
-            return
-        self.setMask(left)
         self.update()
 
     def paintEvent(self, event):
@@ -481,11 +576,12 @@ class Intro(QWidget):
     def draw(self, p):
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        if self.opened > 0:
+            opening(p, self, self.opened)
+            return
         p.fillRect(self.rect(), BACKGROUND)
         p.save()
         p.translate(self.width() / 2, self.height() / 2)
         p.scale(self.zoom, self.zoom)
         story(p, self, self.progress, QPointF(0, 0))
         p.restore()
-        if self.opened > 0:
-            opening_edge(p, self, self.opened, opening_hole(self, self.opened))
