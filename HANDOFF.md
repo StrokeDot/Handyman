@@ -20,6 +20,7 @@ Older versions: git log -p -- HANDOFF.md. Before that: the handoffs folder (H = 
 - The strap may cover the logo; a cover with a smaller logo at the top is to come from HENRY IV (F018).
 - 2026-12-24: liked the phone openings and wants the same kind here, full screen, "try to give each of them a personality".
 - 2026-12-24 on the opening: "7.5 out of 10 ... Very nice". The app loads long, so it may last longer; book to logo "more smooth".
+- 2026-12-24 on the opening: the name closer to the logo; the page turn onto the program must be there, "now the app appear all of a sudden, so that's not good".
 - **Book templates (2026-12-24):** "we need to build already the templates for the books. They have to be fixed for the program":
   small Bible, big Bible ("same can be for religious book"), normal paper book, diary. Then their own hands on them.
 - **2026-12-24:** "let's remove those old hands and let's add our new hands ... we made in Blender". About the brown strip beside a
@@ -43,8 +44,8 @@ Older versions: git log -p -- HANDOFF.md. Before that: the handoffs folder (H = 
   tools/hand/own_hands_export.py, _bake.py, _pack.py; `diary` = its blue covers). Never commit, ship or upload it.** A .blend saved from
   the app with the hands on contains them.
 - Thick books: end paper inside the covers and on the hinge strip (a chosen inside picture wins).
-- Installed in %LOCALAPPDATA%\Programs\MotionCraft on 2026-12-24 11:12, built from that folder, not opened by HENRY II.
-  Roll back: close MotionCraft, copy the content of MotionCraft-0.31.0-backup-20261224-1111 (beside it) over it.
+- Installed in %LOCALAPPDATA%\Programs\MotionCraft on 2026-12-24, built from **this** folder (build here, not in D:\Programs\MotionCraft), not opened by HENRY II.
+  Roll back: close MotionCraft, copy the content of MotionCraft-0.31.0-backup-20261224-1147 (beside it) over it.
 - Also not pushed: bae0896, 74f491b, 4791096 (book types, crops) and this file, branch feature/book-types, which stands on 830205b (new layout),
   8f95a16, 395aa0a, 75e7e5a (glow), 8ceeaaa of fix/closeup-zoom-500, also not pushed. Nothing merged
   into main, APP_VERSION still 0.31.0, no release.
@@ -63,8 +64,9 @@ Older versions: git log -p -- HANDOFF.md. Before that: the handoffs folder (H = 
 4. Move the installed app to D:\Programs\MotionCraft? Needs an installer change and a release. (H002)
 5. Old DeepSeek checkout and test_arrangement.py: keep? (H002)
 6. logs\live_view.log is 79 MB and never trimmed; ask before deleting, and give it a size limit. (H016)
-- New opening (2026-12-24): a light opens a book, pages race, the screen turns like a page. Checked only as drawings, never seen on his real screen. `intro.py`, `test_intro.py`. Installed. Undo: `%LOCALAPPDATA%\Programs\MotionCraft-0.31.0-backup-20261224-0640`.
-- Opening, round 2: 2.8 s, the drawn book lands exactly on the logo's book. Installed, only drawings checked. Undo: `MotionCraft-0.31.0-backup-20261224-0709`.
+- Opening (`intro.py`, `test_intro.py`), round 3 installed: name 23 px under the logo's frame (was 52), page turn back. Cause of the sudden start:
+  the first 3D picture blocks the program about 1 s, and the page turn ran by the wall clock, so it was over before it could be
+  drawn. Now it waits until the program is free for 0.3 s (5 s at most), and a pause can't skip it. The owner judges it.
 
 ## Open: to do or find out
 0. Own hands, next: a closing movement (waits for the owner's film), other book sizes (SPEC-005 of 3D hands), a sleeve (the arm ends in
@@ -101,6 +103,8 @@ Older versions: git log -p -- HANDOFF.md. Before that: the handoffs folder (H = 
 - Tests and scripts that open the window: `import conftest` before `import app` (throwaway settings, data, projects).
 
 ## Last 5 sessions (newest first; drop the oldest)
+- 2026-12-24 II (5): page turn back and name closer, installed. 241 tests pass, the one known failure stays. Security: nothing new. No open item closed.
+  Lesson: an opening on the wall clock is swallowed while the program is busy (liked-animations.md).
 - 2026-12-24 II (4): own hands in, glove out, end papers, diary covers. Closed: own hands on the diary, H019, H009/H015/H020 and H001 hand items
   (they were about the glove). Security: reads only the private folder above; no network or permission change. Lesson: look at
   the owner's real book before a size check (theirs is diary-shaped at 9 cm).
@@ -108,8 +112,3 @@ Older versions: git log -p -- HANDOFF.md. Before that: the handoffs folder (H = 
   numbers read from the book file, limited (block 80 mm at most); no new network, files or permissions. No open item closed. Lesson: none.
 - 2026-12-24 II (2): opening polished from his ranking, installed; 15 ms clock. Security: nothing new. Same one known test failure.
 - 2026-12-24 II: own opening, installed. Security: nothing new. Known failure stays: `test_first_visible_right_sheet_stays_above_the_resting_block`.
-- 2026-12-23 HENRY II: book types and automatic crops (SPEC-005 of 3D hands needs the sizes). The old size list (A5, pocket
-  notebook, tall, wide) and "stretch" are gone. Open source: nothing better than our own crop window. Security: a book's
-  crop file is only read from its own folder; no new network or permissions. No open item closed. Lesson: none.
-- 2026-12-23 HENRY II: fainter glow behind the opening logo, as in StrokeScribe; built and installed. Security: nothing new.
-  No open item closed. Lesson: none.

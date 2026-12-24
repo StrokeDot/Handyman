@@ -27,6 +27,9 @@ TEXT = QColor('#f5f5f7')
 STORY_MS = 2800          # the logo is drawn and the name rises
 OPEN_MS = 760            # the screen opens onto the program
 LONGEST_WAIT = 3.6       # never wait longer than this for the story itself
+CALM = 0.3               # the program must have been free this long before the screen opens
+LONGEST_CALM = 5.0       # but the logo never waits longer than this for it
+STEP = 0.034             # the opening never jumps further than this (seconds) from one picture to the next
 BAND = 480               # height of the strip in the middle where the story plays
 STAGE = 640              # the story is drawn for a screen this high and grows with the real one
 
@@ -219,7 +222,7 @@ def story(p, intro, t, centre):
     """0..1: a gold light flies in and opens the book, the leaves race over, the light seals the logo."""
     if not hasattr(intro, 'flight') or intro.flight_for != intro.wide:
         intro.flight, intro.flight_for = _flight(intro.wide), intro.wide
-    middle = QPointF(centre.x(), centre.y() - 58)
+    middle = QPointF(centre.x(), centre.y() - 45)
     seal = part(t, 0.68, 0.86)
     p.save()
     p.translate(middle)
@@ -250,7 +253,7 @@ def story(p, intro, t, centre):
             p.setBrush(tint('#fffbe9', 1 - gone))
             p.drawEllipse(trail[-1], 3.6, 3.6)
     p.restore()
-    rising_name(p, intro.name, intro.font_, centre.x(), centre.y() + 118, part(t, 0.76, 1.0), TEXT)
+    rising_name(p, intro.name, intro.font_, centre.x(), centre.y() + 106, part(t, 0.76, 1.0), TEXT)
 
 
 def _fold(intro, t):
@@ -316,20 +319,25 @@ def animations_on():
 
 
 class Clock(QTimer):
-    """0 to 1 in `ms`. 15 ms and precise: 16 skips pictures at Windows' own 15.6 ms tick."""
-    def __init__(self, parent, ms, moved, done=None):
+    """0 to 1 in `ms`. 15 ms and precise: 16 skips pictures at Windows' own 15.6 ms tick.
+    With `step` (seconds) it stands still while the program is busy, instead of jumping ahead."""
+    def __init__(self, parent, ms, moved, done=None, step=None):
         super().__init__(parent)
         self.setTimerType(Qt.TimerType.PreciseTimer)
         self.setInterval(15)
-        self.ms, self.moved, self.done, self.began = ms, moved, done, 0.0
+        self.ms, self.moved, self.done, self.step = ms, moved, done, step
+        self.last, self.gone = 0.0, 0.0
         self.timeout.connect(self._tick)
 
     def start(self):
-        self.began = time.perf_counter()
+        self.last, self.gone = time.perf_counter(), 0.0
         super().start()
 
     def _tick(self):
-        now = min(1.0, (time.perf_counter() - self.began) * 1000 / self.ms)
+        at = time.perf_counter()
+        self.gone += at - self.last if self.step is None else min(self.step, at - self.last)
+        self.last = at
+        now = min(1.0, self.gone * 1000 / self.ms)
         if now >= 1.0:
             self.stop()
         self.moved(now)
@@ -428,13 +436,29 @@ class Intro(QWidget):
         self.repaint()
 
     def finish(self):
-        """Opens onto the main window, which is already behind it."""
+        """Opens onto the main window, which is already behind it, as soon as that has come to rest.
+        The first 3D picture blocks the program for about a second; an opening that began before it was over unseen."""
         if self._finished:
             return
         self._finished = True
         self.end = Clock(self, OPEN_MS if self.motion else 280,
-                         self._opening if self.motion else lambda v: self.setWindowOpacity(1 - v), self.close)
-        self.end.start()
+                         self._opening if self.motion else lambda v: self.setWindowOpacity(1 - v), self.close, STEP)
+        began = time.perf_counter()
+        seen = [began, began]                         # the last look, and since when the program is free
+        self.calm = QTimer(self)
+        self.calm.setTimerType(Qt.TimerType.PreciseTimer)
+        self.calm.setInterval(15)
+
+        def look():
+            now = time.perf_counter()
+            if now - seen[0] > 0.06:                  # it was busy just now
+                seen[1] = now
+            seen[0] = now
+            if now - seen[1] >= CALM or now - began > LONGEST_CALM:
+                self.calm.stop()
+                self.end.start()
+        self.calm.timeout.connect(look)
+        self.calm.start()
 
     def _opening(self, value):
         self.opened = float(value)

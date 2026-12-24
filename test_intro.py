@@ -50,6 +50,25 @@ def test_the_opening_only_grows_and_ends_with_nothing_left():
         assert before == len(spots), size
 
 
+def test_a_busy_program_cannot_swallow_the_opening():
+    import time
+    from PySide6.QtCore import QEventLoop, QTimer
+    screen = _screen()
+    screen.progress = 1.0
+    seen, moved = [], screen._opening
+    screen._opening = lambda v: (seen.append(v), moved(v))
+    loop = QEventLoop()
+    screen.destroyed.connect(loop.quit)
+    screen.show()
+    screen.finish()
+    QTimer.singleShot(100, lambda: time.sleep(1.0))      # the first 3D picture
+    QTimer.singleShot(1700, lambda: time.sleep(0.4))     # and a hiccup on the way
+    QTimer.singleShot(6000, loop.quit)
+    loop.exec()
+    assert seen[-1] == 1.0 and len(seen) > 15
+    assert max(b - a for a, b in zip([0.0] + seen, seen)) < 0.06     # no jump, so nothing is skipped
+
+
 def test_a_click_skips_to_the_finished_logo():
     screen = _screen()
     screen.mousePressEvent(None)
