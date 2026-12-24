@@ -28,7 +28,7 @@ Older versions: git log -p -- HANDOFF.md. Before that: the handoffs folder (H = 
   wear its own cover, fitted with the app's crop tool, not the brown one.
 
 ## Current state
-- NOT PUSHED: 8a794b4, 8be48fb, cedbc6d, the own-hands commit and this file, **branch feature/book-templates** (own folder D:\Programs\MotionCraft-book-templates, cut from feature/book-types;
+- NOT PUSHED: 8a794b4, 8be48fb, cedbc6d, 7d4330e (own hands) and this file, **branch feature/book-templates** (own folder D:\Programs\MotionCraft-book-templates, cut from feature/book-types;
   not merged into anything). The four templates stand first in "Book type" (Change book design). New per book: `block_mm`
   (all the paper) and `soft_cover`.
 - **Thick books** (`journal_geom`, "thick books"): BK = the still paper, SPLIT = share of it on the left, set per frame from
@@ -43,8 +43,8 @@ Older versions: git log -p -- HANDOFF.md. Before that: the handoffs folder (H = 
   tools/hand/own_hands_export.py, _bake.py, _pack.py; `diary` = its blue covers). Never commit, ship or upload it.** A .blend saved from
   the app with the hands on contains them.
 - Thick books: end paper inside the covers and on the hinge strip (a chosen inside picture wins).
-- Installed in %LOCALAPPDATA%\Programs\MotionCraft on 2026-12-24 08:40, built from that folder, not opened by HENRY II.
-  Roll back: close MotionCraft, copy the content of MotionCraft-0.31.0-backup-20261224-0840 (beside it) over it.
+- Installed in %LOCALAPPDATA%\Programs\MotionCraft on 2026-12-24 11:12, built from that folder, not opened by HENRY II.
+  Roll back: close MotionCraft, copy the content of MotionCraft-0.31.0-backup-20261224-1111 (beside it) over it.
 - Also not pushed: bae0896, 74f491b, 4791096 (book types, crops) and this file, branch feature/book-types, which stands on 830205b (new layout),
   8f95a16, 395aa0a, 75e7e5a (glow), 8ceeaaa of fix/closeup-zoom-500, also not pushed. Nothing merged
   into main, APP_VERSION still 0.31.0, no release.
