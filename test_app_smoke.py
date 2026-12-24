@@ -34,7 +34,7 @@ def main():
     saved = w._state()
     job = w._job(w._values(), tempfile.mkdtemp())
     assert saved['opening_style'] == job['opening_style'] == 'cinematic'
-    assert saved['hand'] and not job['hand'] and not w.hand_turns.isEnabled()
+    assert saved['hand'] and not job['own_hands'] and not w.hand_turns.isEnabled()
     w._apply_state(state)
     w._apply_state(saved)
     assert w.opening_style.currentData() == 'cinematic' and not w._values()['hand']
@@ -62,11 +62,11 @@ def main():
     job = w._job(w._values(), tempfile.mkdtemp())
     assert job['cam']['lens'] == 28
     # the Scene tab: one thing selected at a time, with only its own settings shown
-    for key, box in (('left', w.hand_left_style), ('right', w.hand_skin), ('book', w.pos_x)):
+    for key, box in (('right', w.hand_ring), ('book', w.pos_x)):
         w.scene_rows[key].click()
         assert [k for k, b in w.scene_rows.items() if b.isChecked()] == [key]
         assert box.isVisibleTo(w.side_tabs.widget(0))
-    assert not w.hand_skin.isVisibleTo(w.side_tabs.widget(0))
+    assert not w.hand_ring.isVisibleTo(w.side_tabs.widget(0))
     # Cancel and the progress bar are there only while Blender works
     w._busy(True)
     assert w.cancel_btn.isVisible() and not w.render_btn2.isEnabled() and not w.still_btn.isEnabled()

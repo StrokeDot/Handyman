@@ -77,16 +77,13 @@ import picture_finder
 import picture_store
 import nav_ball
 import project_files
+import own_hands
 import templates
 import updater
 
 # Work by others that the app uses, with credit (shown in Settings > Sources)
 SOURCES_HTML = (
-    'Hand and sleeve 3D model: <b>"Hand With Gloves"</b> by '
-    '<a href="https://sketchfab.com/teenjust500">JUST (@teenjust500)</a> on Sketchfab '
-    '(<a href="https://sketchfab.com/3d-models/hand-with-gloves-5a6a434b8ec943ffacc581358781eecb">the model</a>), '
-    'licensed <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>. '
-    'Rigged for MotionCraft and the gloves recoloured to brown leather.')
+    'The hands are the owner\'s own, made in Blender. They stay on the owner\'s PC and are not part of MotionCraft.')
 from book_dialog import BookDialog
 from journal_dialog import JournalDialog, required_size
 import image_fit
@@ -278,41 +275,6 @@ class GltfWorker(QThread):
             return
         self.finished_ok.emit(self.job['glb_path'])
 
-
-class HandBakeWorker(QThread):
-    """Blender works out the hands' movement for the live view (hand_bake.py; no rendering)."""
-    finished_ok = Signal(str)
-    failed = Signal(str)
-    progress = Signal(float)
-
-    def __init__(self, blender, job_path, out_path):
-        super().__init__()
-        self.blender, self.job_path, self.out_path = blender, job_path, out_path
-
-    def run(self):
-        tail = []
-        try:
-            proc = subprocess.Popen(bb.command_hand_bake(self.blender, self.job_path),
-                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                    text=True, encoding='utf-8', errors='replace', creationflags=NO_WINDOW)
-            for line in proc.stdout:
-                if line.startswith('PROGRESS '):
-                    try:
-                        self.progress.emit(float(line.split()[1]))
-                    except ValueError:
-                        pass
-                    continue
-                if line.strip():
-                    tail = (tail + [line.rstrip()])[-20:]
-            proc.wait()
-        except OSError as exc:
-            self.failed.emit(f'Could not start Blender for the hands: {exc}')
-            return
-        if proc.returncode or not Path(self.out_path).exists():
-            err = next((t[6:] for t in reversed(tail) if t.startswith('ERROR ')), tail[-1] if tail else '')
-            self.failed.emit(f'The hands could not be shown in the live view: {err}')
-            return
-        self.finished_ok.emit(self.out_path)
 
 
 class RenderWorker(QThread):
@@ -1183,8 +1145,7 @@ class Studio(QMainWindow):
         sv.addLayout(self.scene_list)
         self.scene_rows = {}
         self.scene_group = QButtonGroup(self)          # one selected at a time
-        self.hand_note = QLabel('The cinematic opening has no hands. Choose "Standard cover lift" under '
-                                'Animation, "How the pages move", to use them.')
+        self.hand_note = QLabel()
         self.hand_note.setObjectName('hint')
         self.hand_note.setWordWrap(True)
         self.hand_note.setVisible(False)
@@ -1226,79 +1187,29 @@ class Studio(QMainWindow):
         b.clicked.connect(self._reset_transform)
         xf.addRow(b)
 
-        # the hands
-        right_w, left_w, look_w = QGroupBox('Right hand'), QGroupBox('Left hand'), QGroupBox('Look of both hands')
-        note = QLabel('Turns the pages. Click the eye to show or hide it.')
+        # the owner's own hands (own_hands.py)
+        right_w, left_w = QGroupBox('Right hand'), QGroupBox('Left hand')
+        note = QLabel('Your right hand opens the book and turns the pages. Click the eye to show or hide it.')
         note.setObjectName('hint')
         note.setWordWrap(True)
-        QVBoxLayout(right_w).addWidget(note)
-        fl, fh = QFormLayout(left_w), QFormLayout(look_w)
-        note = QLabel('Holds the book while the right hand turns the pages, so it needs the right hand.')
+        rl = QVBoxLayout(right_w)
+        rl.addWidget(note)
+        self.hand_ring = QCheckBox('Wedding ring')
+        self.hand_ring.setChecked(True)
+        rl.addWidget(self.hand_ring)
+        note = QLabel('Your left hand holds the book from beneath while the right one works, so it needs the right hand.')
         note.setObjectName('hint')
         note.setWordWrap(True)
-        fl.addRow(note)
+        QVBoxLayout(left_w).addWidget(note)
         self.hand_turns = self._scene_row('right', 'Right hand', right_w, eye=True)
-        self.hand_turns.setToolTip('A right hand reaches in, pinches each page by its edge and turns it.\n'
-                                   'It shows in the live view a few seconds after you tick it (Blender works\n'
-                                   'out its movement in the background), in "Render a still" and in the video.')
+        self.hand_turns.setToolTip('Shows your own hands: in the live view at once, and in the video.')
         self.hand_left = self._scene_row('left', 'Left hand', left_w, eye=True)
         self.hand_left.setChecked(True)
-        self.hand_left.setToolTip('Like Arthur Morgan: the left hand steadies the closed book, moves out of the\n'
-                                  'cover\'s way while it opens, then holds the open book by its bottom-left corner.')
-        self.hand_left.setEnabled(False)
-        self.hand_turns.toggled.connect(self.hand_left.setEnabled)
-        self.hand_left_style = QComboBox()
-        self.hand_left_style.addItem('On the book (holds its corner)', 'on')
-        self.hand_left_style.addItem('Under the book (holds it up, like Arthur)', 'under')
-        self.hand_left_style.setToolTip('On the book: the book lies on a table and the left hand holds it by the corner.\n'
-                                        'Under the book: the left hand holds the book up from beneath, palm up, like\n'
-                                        'Arthur Morgan reading his journal (no table under it).')
-        self.hand_left_style.setEnabled(False)
-        fl.addRow('Holds the book', self.hand_left_style)
-        self.hand_size = QSpinBox()
-        self.hand_size.setRange(60, 140)
-        self.hand_size.setSingleStep(5)
-        self.hand_size.setValue(100)
-        self.hand_size.setSuffix(' %')
-        self.hand_size.setToolTip('The hands\' size: 100 % is a real man\'s hand next to the book at its real size')
-        self.hand_size.setEnabled(False)
-        fh.addRow('Size', self.hand_size)
-
-        def _left_style_on(_=None):
-            self.hand_left_style.setEnabled(self.hand_turns.isChecked() and self.hand_left.isChecked())
-        self.hand_turns.toggled.connect(_left_style_on)
-        self.hand_left.toggled.connect(_left_style_on)
-        self.hand_turns.toggled.connect(self.hand_size.setEnabled)
-        for sig in (self.hand_turns.toggled, self.hand_left.toggled, self.hand_left_style.currentIndexChanged,
-                    self.hand_size.valueChanged):
-            sig.connect(self._schedule_live)
-        # the hand's look, swappable like the book's pictures
-        self.hand_skin = QComboBox()
-        self.hand_skin.addItem('Bare hand (from the photos)', '')
-        self.hand_skin.addItem('Leather glove (the cover\'s leather)', 'book-leather')
-        self.hand_skin.addItem('From a picture…', 'pick')
-        self.hand_skin.setToolTip('What the hand looks like: bare skin, a leather glove like the book\'s cover,\n'
-                                  'or any picture of leather, fabric or skin wrapped over the hand')
-        self.hand_skin.activated.connect(lambda _i: self._hand_pick(self.hand_skin, 'Hand skin'))
-        self.hand_skin.currentIndexChanged.connect(self._schedule_live)
-        fh.addRow('Skin', self.hand_skin)
-        self.hand_sleeve = QComboBox()
-        self.hand_sleeve.addItem('Brown suede', '')
-        self.hand_sleeve.addItem('From a picture…', 'pick')
-        self.hand_sleeve.setToolTip('The sleeve: brown suede, or any picture of a fabric (repeated over the sleeve)')
-        self.hand_sleeve.activated.connect(lambda _i: self._hand_pick(self.hand_sleeve, 'Sleeve'))
-        self.hand_sleeve.currentIndexChanged.connect(self._schedule_live)
-        fh.addRow('Sleeve', self.hand_sleeve)
-        for w in (self.hand_skin, self.hand_sleeve):
-            w.setEnabled(False)
-            self.hand_turns.toggled.connect(w.setEnabled)
-        self.hand_turns.toggled.connect(self._update_opening_controls)
-        self.hand_left.toggled.connect(self._update_opening_controls)
-        look_w.setVisible(False)
-        for key in ('right', 'left'):
-            self.scene_rows[key].toggled.connect(lambda _=False: look_w.setVisible(
-                self.scene_rows['right'].isChecked() or self.scene_rows['left'].isChecked()))
-        for w in (right_w, left_w, look_w):
+        self.hand_turns.clicked.connect(self._hands_natural_speed)
+        for box in (self.hand_turns, self.hand_left, self.hand_ring):
+            box.toggled.connect(self._schedule_live)
+            box.toggled.connect(self._update_opening_controls)
+        for w in (right_w, left_w):
             sv.addWidget(w)
         sv.addStretch(1)
         self.scene_rows['book'].setChecked(True)
@@ -1328,13 +1239,31 @@ class Studio(QMainWindow):
 
     def _update_opening_controls(self, *_):
         standard = not self._cinematic_opening()
-        hands = standard and self.hand_turns.isChecked()
+        why = self._no_hands()
         self.turn_style.setEnabled(standard)
-        self.hand_turns.setEnabled(standard)
-        for widget in (self.hand_left, self.hand_size, self.hand_skin, self.hand_sleeve):
-            widget.setEnabled(hands)
-        self.hand_left_style.setEnabled(hands and self.hand_left.isChecked())
-        self.hand_note.setVisible(not standard)
+        self.hand_turns.setEnabled(not why)
+        for widget in (self.hand_left, self.hand_ring):
+            widget.setEnabled(not why and self.hand_turns.isChecked())
+        self.hand_note.setText(why)
+        self.hand_note.setVisible(bool(why))
+
+    def _no_hands(self):
+        """Why the hands can't be shown now, in plain words ('' = they can)."""
+        if self._cinematic_opening():
+            return ('The cinematic opening has no hands. Choose "Standard cover lift" under Animation, '
+                    '"How the pages move", to use them.')
+        return own_hands.why_not(self._book() if self.books else {}, self.page_count.value())
+
+    def _hands_natural_speed(self, on):
+        """The hands were made at a real person's speed: a quicker setting is brought to it when they are
+        switched on (it can still be changed after)."""
+        slow = [(spin, own_hands.NATURAL[key]) for spin, key in
+                ((self.open_s, 'open_seconds'), (self.turn_s, 'turn_seconds')) if spin.value() < own_hands.NATURAL[key]]
+        if on and slow:
+            for spin, seconds in slow:
+                spin.setValue(seconds)
+            self.status.setText('The opening and the page turns now take as long as your hands need. '
+                                'You can change it under Animation.')
 
     def _update_engine_ui(self, *_):
         """Hide controls the chosen book does not use, so only what matters is on screen."""
@@ -1366,26 +1295,6 @@ class Studio(QMainWindow):
         self._pages_changed()
         self.status.setText(f'Added {added} blank page(s): all {target} pages now turn.' if added
                             else 'Every page of the book already has a page in the list.')
-
-    def _hand_pick(self, combo, what):
-        """'From a picture…' in a hand-look list: choose the picture and show it in the list."""
-        if combo.currentData() != 'pick':
-            return
-        path, _ = QFileDialog.getOpenFileName(self, f'{what}: choose a picture', self.settings.value('img_dir', ''),
-                                              'Pictures (*.png *.jpg *.jpeg *.webp *.bmp *.tif *.tiff)')
-        if not path:
-            combo.setCurrentIndex(0)
-            return
-        self._hand_set(combo, path)
-
-    @staticmethod
-    def _hand_set(combo, value):
-        """Select a hand-look value; a picture path gets its own entry (named after the file)."""
-        i = combo.findData(value or '')
-        if i < 0:
-            combo.insertItem(combo.count() - 1, Path(value).name, value)
-            i = combo.findData(value)
-        combo.setCurrentIndex(i)
 
     def _clear_pages(self):
         if self.pages.count() and QMessageBox.question(
@@ -2414,24 +2323,18 @@ class Studio(QMainWindow):
                     clip_list=self.edited_clips, transform=self._transform(),
                     page_shape=self.page_shape.currentData() or 'flat',
                     turn_style=self._turn_style(),
-                    hand=self.hand_turns.isChecked() and not self._cinematic_opening(),
+                    hand=self.hand_turns.isChecked() and not self._no_hands(),
                     hand_left=self.hand_left.isChecked(),
-                    hand_left_style=self.hand_left_style.currentData() or 'on', hand_size=self.hand_size.value(),
-                    hand_skin=self.hand_skin.currentData() or '', hand_sleeve=self.hand_sleeve.currentData() or '',
+                    hand_ring=self.hand_ring.isChecked(),
                     page_fits=self._page_fits())
 
     def _turn_style(self):
-        """The page turn style; with the hand turning the pages the default smooth arc becomes the
-        hand's push (the page stands up straight and is pushed over by the palm)."""
-        if self._cinematic_opening():
-            return 'cinematic'
-        style = self.turn_style.currentData() or 'natural'
-        return 'pushed' if style == 'natural' and self.hand_turns.isChecked() else style
+        return 'cinematic' if self._cinematic_opening() else self.turn_style.currentData() or 'natural'
 
     def _state(self):
         v = self._values()
         v['hand'] = self.hand_turns.isChecked()
-        v['turn_style'] = self.turn_style.currentData() or 'natural'     # the choice itself, not the hand's
+        v['turn_style'] = self.turn_style.currentData() or 'natural'
         v.update(resolution=self.resolution.currentText(), mov=self.mov.isChecked(), webm=self.webm.isChecked(),
                  keep_png=self.keep_png.isChecked(), mov_size=self.mov_size.currentData() or 'small',
                  book=self._book().get('folder') or '',
@@ -2465,19 +2368,11 @@ class Studio(QMainWindow):
         self._set_transform(v.get('transform'))
         for key, box in (('mov', self.mov), ('webm', self.webm), ('keep_png', self.keep_png),
                          ('start_closed', self.start_closed), ('hand', self.hand_turns),
-                         ('hand_left', self.hand_left)):
+                         ('hand_left', self.hand_left), ('hand_ring', self.hand_ring)):
             if key in v:
                 box.setChecked(bool(v[key]))
-        for combo, key in ((self.hand_skin, 'hand_skin'), (self.hand_sleeve, 'hand_sleeve')):
-            val = v.get(key) or ''
-            if val and val != 'book-leather' and not Path(val).exists():
-                val = ''
-            self._hand_set(combo, val)
-        if 'hand_size' in v:
-            self.hand_size.setValue(int(v['hand_size']))
         for combo, key, default in ((self.page_shape, 'page_shape', 'flat'), (self.turn_style, 'turn_style', 'natural'),
-                                    (self.opening_style, 'opening_style', 'standard'),
-                                    (self.hand_left_style, 'hand_left_style', 'on')):
+                                    (self.opening_style, 'opening_style', 'standard')):
             j = combo.findData(v.get(key, default))
             if j >= 0:
                 combo.setCurrentIndex(j)
@@ -2952,109 +2847,16 @@ class Studio(QMainWindow):
             return
         try:
             self.live.set_content(self._book(), self._content_images(), self._values())
+            self._update_opening_controls()
+            self._update_hands()
         except Exception as exc:
             self.status.setText(f'Live view could not update: {exc}')
-        self._schedule_hands()
-
-    # ------------------------------------------------------------ hands in the live view
-    def _schedule_hands(self):
-        """The hands' movement depends on the timing, pages and hand options: work it out again
-        (in Blender, in the background) a moment after the last change."""
-        if not hasattr(self, '_hand_timer'):
-            self._hand_timer = QTimer(self)
-            self._hand_timer.setSingleShot(True)
-            self._hand_timer.timeout.connect(self._update_hands)
-        self._hand_timer.start(900)
 
     def _update_hands(self):
-        live = getattr(self, 'live', None)
-        if live is None or not hasattr(live, 'set_hands'):
-            return
-        book = self._book() if self.books else {}
-        if self._cinematic_opening() or not self.hand_turns.isChecked() or book.get('engine') != 'journal' or not self.blender:
-            live.set_hands(None)
-            return
-        try:
-            job = self._job(self._values(), paths.cache_dir('hand_bake'), quality='draft')
-        except Exception as exc:
-            self.status.setText(f'The hands could not be shown in the live view: {exc}')
-            return
-        key = bb.hand_bake_key(job)
-        folder = paths.cache_dir('hand_bake') / key
-        out = folder / 'hands.npz'
-        if out.exists():
-            live.set_hands(str(out))
-            return
-        worker = getattr(self, '_hand_worker', None)
-        if worker is not None and worker.isRunning():
-            self._hands_pending = True             # once this one is done, the newest settings
-            return
-        folder.mkdir(parents=True, exist_ok=True)
-        job['hand_bake_out'] = str(out)
-        job['out_dir'] = str(folder)
-        job_path = folder / 'job.json'
-        job_path.write_text(json.dumps(job, indent=2), encoding='utf-8')
-        self._hands_pending = False
-        self._hand_worker = HandBakeWorker(self.blender, str(job_path), str(out))
-        self._hand_worker.finished_ok.connect(self._hands_ready)
-        self._hand_worker.failed.connect(self._hands_failed)
-        self._hand_worker.progress.connect(self._hands_progress)
-        self._hand_worker.start()
-        self._hand_started = time.time()
-        self.status.setText('Working out the hands\' movement for the live view… (starting Blender)')
-
-    def _hands_progress(self, done):
-        """How far along working out the hands is, and roughly how long is left."""
-        if self._cinematic_opening():
-            return
-        took = time.time() - getattr(self, '_hand_started', time.time())
-        left = ''
-        if done > 0.05:
-            secs = max(1, round(took * (1 - done) / done))
-            left = f', about {secs} s left'
-        self.status.setText(f'Working out the hands\' movement for the live view… {round(done * 100)}%{left}')
-
-    def _hands_ready(self, path):
-        if self._cinematic_opening():
-            self._hands_pending = False
-            return
-        if getattr(self, '_hands_pending', False):
-            self._update_hands()
-            return
-        if self.hand_turns.isChecked():
-            self.live.set_hands(path)
-        self.status.setText('Hands ready in the live view.')
-        self._prune_hand_bakes()
-
-    def _hands_failed(self, msg):
-        if self._cinematic_opening():
-            self._hands_pending = False
-            return
-        w = self._hand_worker
-        fb = bb.fallback_blender(w.blender)
-        if fb and not getattr(w, 'is_fallback', False):
-            # the chosen Blender could not work out the hands: try once with the next installed one
-            self._hand_worker = HandBakeWorker(fb, w.job_path, w.out_path)
-            self._hand_worker.is_fallback = True
-            self._hand_worker.finished_ok.connect(self._hands_ready)
-            self._hand_worker.failed.connect(self._hands_failed)
-            self._hand_worker.progress.connect(self._hands_progress)
-            self._hand_worker.start()
-            self.status.setText(f'Trying the hands again with Blender {bb.version_from_path(fb)}…')
-            return
-        self.status.setText(msg)
-        if getattr(self, '_hands_pending', False):
-            self._update_hands()
-
-    def _prune_hand_bakes(self, keep=6):
-        """Keep the few most recent hand bakes (each is a couple of megabytes)."""
-        try:
-            dirs = sorted((d for d in paths.cache_dir('hand_bake').iterdir() if d.is_dir()),
-                          key=lambda d: d.stat().st_mtime, reverse=True)
-            for d in dirs[keep:]:
-                shutil.rmtree(d, ignore_errors=True)
-        except OSError:
-            pass
+        """The owner's hands in the live view, or none."""
+        on = self.hand_turns.isChecked() and not self._no_hands()
+        self.live.set_hands(own_hands.folder() if on else None, left=self.hand_left.isChecked(),
+                            ring=self.hand_ring.isChecked())
 
     def _on_page_turned(self, start, duration, smoothness):
         """Record mode: a finished drag becomes a turn clip on the timeline."""

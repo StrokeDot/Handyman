@@ -20,7 +20,8 @@ from drag import DragState
 from page_curl import grid_faces, grid_uvs, layout_pages, sheet_vertices
 import journal_geom
 from journal_live import JournalPreview
-from live_hands import LiveHands
+import own_hands
+from own_hands_live import OwnHandsLive
 
 try:
     import OpenGL
@@ -318,24 +319,31 @@ class LiveView(QOpenGLWidget):
         self.frameChanged.emit(int(self.frame), self.timeline.frames)
         self.update()
 
-    def set_hands(self, path):
-        """Show the hands baked into `path` (hand_bake.py), or none (None)."""
-        old = getattr(self, 'hands', None)
-        if old is not None and getattr(self, '_hands_path', None) == path:
-            return
-        if old is not None:
-            try:
+    def set_hands(self, folder, right=True, left=True, ring=True):
+        """Show the owner's own hands from that folder (own_hands.py), or none (None)."""
+        folder = str(folder) if folder else None
+        self._hands_show = dict(right=right, left=left, ring=ring)
+        if folder != getattr(self, '_hands_folder', None):
+            if getattr(self, 'hands', None) is not None:
                 self.makeCurrent()
-                old.release()
-            except Exception:
-                pass
-        self.hands, self._hands_path = None, None
-        if path:
-            try:
-                self.hands, self._hands_path = LiveHands(path), path
-            except Exception:
-                self.hands = None
+                self.hands.release()
+                self.doneCurrent()
+            self.hands, self._hands_folder, self._moves, self._player = None, folder, None, None
+            if folder:
+                self.hands, self._moves = OwnHandsLive(folder), own_hands.Moves(folder)
         self.update()
+
+    def _hands_now(self, pose):
+        """(where the hands are, the book as they move it) at this frame, or (None, None): no hands, or the
+        book is being moved with the mouse."""
+        if getattr(self, 'hands', None) is None or self.manual or self._drag_base is not None \
+                or self.scene.opening_style == 'cinematic':
+            return None, None
+        if getattr(self, '_player', None) is None or self._player_for is not self.scene:
+            self._player, self._player_for = own_hands.Player(self.scene, self.journal.has_strap, moves=self._moves), self.scene
+        p = self._player.at(self.frame)
+        d = self.hands.data
+        return p, (*own_hands.book_now(self._player, self.frame, pose), (p['strap'], d['strap_corner'], d['strap_uv']))
 
     def play(self, on=True):
         if on:
@@ -855,9 +863,7 @@ class LiveView(QOpenGLWidget):
 
     def _strap_now(self, pose):
         """(how far the journal's strap is undone, does it hang down), as in the render."""
-        v = self.values or {}
-        hangs = self.scene.opening_style == 'cinematic' or bool(
-            v.get('hand') and v.get('hand_left', True) and v.get('hand_left_style') == 'under')
+        hangs = self.scene.opening_style == 'cinematic'
         if self.manual or self._drag_base is not None:       # opened or closed with the mouse
             return (0.0 if pose['cover_progress'] < 1e-6 else 1.0), hangs
         if getattr(self, '_strap_for', None) is not self.scene:
@@ -886,7 +892,8 @@ class LiveView(QOpenGLWidget):
     def _paint_journal(self, pose, frac, x0, y0, w, h):
         """Journal-engine book: shapes and camera from journal_geom, exactly as the render."""
         journal_geom.configure(journal_geom.N_SHEETS, float(self.book.get('page_aspect', 1.4318)),
-                              **journal_geom.book_dims(self.book))
+                              **journal_geom.book_dims(own_hands.fitted(self.book) if getattr(self, 'hands', None)
+                                                       else self.book))
         cam, r, u, fw, lens = journal_geom.camera(
             self.cam, frac, self.aspect, journal_geom.real_size(self.book),
             cinematic=self.scene.opening_style == 'cinematic', slide=self.scene.slide,
@@ -920,34 +927,25 @@ class LiveView(QOpenGLWidget):
         gl.glRotatef(float(rot[1]), 0, 1, 0)
         gl.glRotatef(float(rot[0]), 1, 0, 0)
         gl.glScalef(float(scale[0]), float(scale[1]), float(scale[2]))
-        self._apply_book_motion(pose)
-        if self.journal.has_strap:
+        p, own = self._hands_now(pose)
+        if p is None:
+            self._apply_book_motion(pose)
+        else:
+            gl.glMultMatrixd(p['book'].T)
+        if self.journal.has_strap and p is None:
             self.journal.strap_u, self.journal.strap_hangs = self._strap_now(pose)
         self.journal.draw(pose, self._journal_tex, _hex_rgb(self.book.get('leather_color')),
-                          _hex_rgb(self.book.get('paper_color')))
-        hands = getattr(self, 'hands', None)
-        if hands is not None and self.scene.opening_style != 'cinematic':
-            gl.glPushMatrix()                     # the hands go with the book as it slides
-            try:
-                gl.glTranslatef(float(pose.get('cover_slide', 0.0)), 0.0, 0.0)
-                import journal_geom as G
-                closed = float(pose.get('cover_angle', math.pi)) < math.pi / 2
-                turned = sum(float(t) for t in pose.get('sheet_progress', []))
-                if closed:                                   # on the closed cover
-                    shadow_z = 2 * G.TB + G.T + G.BK + 0.003
-                else:                                        # on the left and the right page
-                    shadow_z = (G.TB + G.block_height('L') + turned * G.PITCH + 0.003,
-                                    G.TB + G.block_height('R') + (G.N_SHEETS - turned) * G.PITCH + 0.003)
-                held_up = self.values.get('hand_left', True) and self.values.get('hand_left_style') == 'under'
-                clip = (-(G.WC + G.SPINE_GAP + 0.05), G.WC + 0.02, -G.HC / 2, G.HC / 2) if held_up else None
-                # the shadow falls away from the book's own key light (as in the render), the
-                # light high enough that a hand on the page casts it close under itself
-                sun = key / np.linalg.norm(key) + np.array((0.0, 0.0, 1.4))
-                hands.draw(self.frame, sun=tuple(sun / np.linalg.norm(sun)), shadow_z=shadow_z, shadow_clip=clip)
-            except Exception:
-                self.hands = None
-            finally:
-                gl.glPopMatrix()
+                          _hex_rgb(self.book.get('paper_color')), own)
+        if p is not None:
+            G = journal_geom
+            planes = None
+            if own[0] > math.pi / 2:                     # a shadow on the open pages, not on the lifting cover
+                turned = sum(own[3])
+                planes = (G.TB + turned * G.PITCH + 0.003, G.TB + (G.N_SHEETS - turned) * G.PITCH + 0.003)
+            # the light high enough that a hand on the page casts its shadow close under itself
+            sun = key / np.linalg.norm(key) + np.array((0.0, 0.0, 1.4))
+            self.hands.draw(p, sun=sun, planes=planes, clip=(-(G.WC + G.SPINE_GAP), G.WC, -G.HC / 2, G.HC / 2),
+                            **self._hands_show)
         gl.glPopMatrix()
 
     # ------------------------------------------------------------- drawing

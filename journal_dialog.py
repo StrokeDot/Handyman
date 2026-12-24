@@ -536,6 +536,24 @@ class JournalDialog(QDialog):
         for w in widgets:
             w.blockSignals(False)
         self._size_changed()
+        self._type_covers(t['id'])
+
+    def _type_covers(self, type_id):
+        """The diary comes in the covers made for its shape, when they are on this PC, and goes back to the
+        app's own for another type. A picture chosen for a place stays as it is."""
+        import own_hands
+        own = own_hands.folder() / 'diary'
+        for field in ('front_exterior_image', 'back_exterior_image', 'spine_exterior_image'):
+            chosen = self.sources.get(field)
+            ours = bool(chosen) and Path(chosen).parent == own
+            if chosen and not ours:
+                continue
+            if type_id == 'diary' and (own / f'{field}.png').exists():
+                self._finish(field, dict(CROP, mode='fill', file=str(own / f'{field}.png')))
+                self.sources[field] = str(own / f'{field}.png')
+                self._show(field)
+            elif type_id != 'diary' and ours:
+                self._restore(field)
 
     def _resized(self):
         """Any size in cm changed, also when the shape stayed the same."""

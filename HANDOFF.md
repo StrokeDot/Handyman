@@ -22,14 +22,27 @@ Older versions: git log -p -- HANDOFF.md. Before that: the handoffs folder (H = 
 - 2026-12-24 on the opening: "7.5 out of 10 ... Very nice". The app loads long, so it may last longer; book to logo "more smooth".
 - **Book templates (2026-12-24):** "we need to build already the templates for the books. They have to be fixed for the program":
   small Bible, big Bible ("same can be for religious book"), normal paper book, diary. Then their own hands on them.
+- **2026-12-24:** "let's remove those old hands and let's add our new hands ... we made in Blender". About the brown strip beside a
+  thick book's pages: they circled it, it looked wrong. "We don't need to follow all the laws of physics for the book ... as
+  long as it looks coherent, it's okay." Worried about tokens and about a test picture with too much arm hair; the diary must
+  wear its own cover, fitted with the app's crop tool, not the brown one.
 
 ## Current state
-- NOT PUSHED: 8a794b4, 8be48fb and this file, **branch feature/book-templates** (own folder D:\Programs\MotionCraft-book-templates, cut from feature/book-types;
+- NOT PUSHED: 8a794b4, 8be48fb, cedbc6d, the own-hands commit and this file, **branch feature/book-templates** (own folder D:\Programs\MotionCraft-book-templates, cut from feature/book-types;
   not merged into anything). The four templates stand first in "Book type" (Change book design). New per book: `block_mm`
   (all the paper) and `soft_cover`.
 - **Thick books** (`journal_geom`, "thick books"): BK = the still paper, SPLIT = share of it on the left, set per frame from
   `scene.block_split` (where the cover opens; changes only while closed). BK = 0: every old book, same path and same pixels.
   Also in journal_live `_thick_book` and journal_scene `pose_thick`. Checked: tests in test_book_types, 5 frames old = new.
+- **The owner's own hands** replaced the gloved ones (hand_scene, hand_capture, hand_bake, live_hands, my_hands, resources/hand are
+  gone; in git before this commit). `own_hands.py` (numpy, shared) picks a clip per step and says where hands, pages, covers and
+  strap are; `own_hands_scene.py` = render, `own_hands_live.py` = live view (bent on the graphics card, no Blender wait).
+  Only books with the diary's shape (page and cover proportions; any cm) and 10 sheets; else the Scene tab says why.
+  Switching them on raises a quicker opening / turn to 2.6 s / 4.5 s. Closing: the hands leave, the book shuts by itself.
+- **PRIVATE: their hand data is only in %APPDATA%\MotionCraft\my_hands (356 MB, made from 3D hands `templates` with
+  tools/hand/own_hands_export.py, _bake.py, _pack.py; `diary` = its blue covers). Never commit, ship or upload it.** A .blend saved from
+  the app with the hands on contains them.
+- Thick books: end paper inside the covers and on the hinge strip (a chosen inside picture wins).
 - Installed in %LOCALAPPDATA%\Programs\MotionCraft on 2026-12-24 08:40, built from that folder, not opened by HENRY II.
   Roll back: close MotionCraft, copy the content of MotionCraft-0.31.0-backup-20261224-0840 (beside it) over it.
 - Also not pushed: bae0896, 74f491b, 4791096 (book types, crops) and this file, branch feature/book-types, which stands on 830205b (new layout),
@@ -54,13 +67,9 @@ Older versions: git log -p -- HANDOFF.md. Before that: the handoffs folder (H = 
 - Opening, round 2: 2.8 s, the drawn book lands exactly on the logo's book. Installed, only drawings checked. Undo: `MotionCraft-0.31.0-backup-20261224-0709`.
 
 ## Open: to do or find out
+0. Own hands, next: a closing movement (waits for the owner's film), other book sizes (SPEC-005 of 3D hands), a sleeve (the arm ends in
+   a cut that shows when the book is small in the picture), arm hair in the live view. The paper cover does not bend yet.
 1. Pen and other objects in the shot, then a timeline with one row per object (mockup 2). Not started.
-2. Hand quality: arm placement, page through the fingers mid-turn, the flip at the grab, release and return. (H001)
-0. **Their own hands on the diary template** (SPEC-006 step 6 in 3D hands): `templates\templates.json`, 48 clips (46 to use), each with hands,
-   covers, 10 sheets and strap per frame. Not started: needs a clip player in journal_scene, beside the glove. Skip `"use": false`.
-   The paper cover does not bend yet; the leather strip inside a thick book has a flat colour in the live view.
-3. Use the owner's own hands: live_hands.py and hand_scene.py need per-point skin colour and folds. (H019)
-4. Hands take no part in Go to page, close and reopen steps (H009, H015); the glove does not close on the strap (H020).
 5. test_sheet_layout.py::test_first_visible_right_sheet_stays_above_the_resting_block fails (since before H006).
 6. Saving a book design blocks the window for ~3 s (H005). Live view off + edited steps: fallback ignores them (H008).
 7. Why closing did not save in the installed app is unknown; read logs\app.log first (H016).
@@ -79,7 +88,7 @@ Older versions: git log -p -- HANDOFF.md. Before that: the handoffs folder (H = 
 - paper_mm: too thick or thin makes closing pages cut into each other (Bible at 1.0, square at 0.5 did); test_book_types checks it.
 - Scene tab: one `_scene_row` per thing in the shot, its settings below. No "Add to scene" button and no eye for the
   book until they do something. The steps list stays first in the Animation tab.
-- Hands: size, skin and sleeve are one setting for both; the left hand needs the right one. No hands in cinematic.
+- Hands: no size, skin or sleeve settings any more, only a ring on/off; the left hand needs the right one. No hands in cinematic.
 - Delete empties pages instead of removing them (removing shifts all later pages) (H005).
 - "Open where it was closed" means where you were before closing (H015).
 - Hand prototype stays apart until validated; key poses approved one at a time, not automatic fixing (H001).
@@ -92,6 +101,9 @@ Older versions: git log -p -- HANDOFF.md. Before that: the handoffs folder (H = 
 - Tests and scripts that open the window: `import conftest` before `import app` (throwaway settings, data, projects).
 
 ## Last 5 sessions (newest first; drop the oldest)
+- 2026-12-24 II (4): own hands in, glove out, end papers, diary covers. Closed: own hands on the diary, H019, H009/H015/H020 and H001 hand items
+  (they were about the glove). Security: reads only the private folder above; no network or permission change. Lesson: look at
+  the owner's real book before a size check (theirs is diary-shaped at 9 cm).
 - 2026-12-24 II (3): four book templates, still page block, soft cover. 244 tests pass, the one known failure stays. Security: only
   numbers read from the book file, limited (block 80 mm at most); no new network, files or permissions. No open item closed. Lesson: none.
 - 2026-12-24 II (2): opening polished from his ranking, installed; 15 ms clock. Security: nothing new. Same one known test failure.
@@ -101,8 +113,3 @@ Older versions: git log -p -- HANDOFF.md. Before that: the handoffs folder (H = 
   crop file is only read from its own folder; no new network or permissions. No open item closed. Lesson: none.
 - 2026-12-23 HENRY II: fainter glow behind the opening logo, as in StrokeScribe; built and installed. Security: nothing new.
   No open item closed. Lesson: none.
-- 2026-12-23 HENRY II: tests can no longer reach the real settings (conftest.py replaces QSettings; done and off the list).
-  Real registry, projects and app data identical before and after a full run. App unchanged, no reinstall.
-- 2026-12-23 HENRY II: new layout (830205b). No new network, file or permission use. My hidden-picture script saved over
-  "Last work" in Documents\MotionCraft Projects; restored from the copy made just before (lesson in files-and-tests.md).
-  Done and gone from the list: Hand section starts folded (H011; it is in the Scene tab now), smoke test failure (H005).

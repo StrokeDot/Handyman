@@ -308,6 +308,12 @@ def _strap_image(book):
                                      G.STRAP_REACH + 0.1 / board)
 
 
+def end_papers(book):
+    """(front, back): paper on the inside of a thick book's covers, unless a picture was chosen for it."""
+    chosen = book.get('image_sources') or {}
+    return tuple(bool(book.get('block_mm')) and not chosen.get(f'{s}_interior_image') for s in ('front', 'back'))
+
+
 def for_scene(book):
     """The template in the form the Blender scene reads (absolute paths, linear colours)."""
     emblem = None
@@ -319,7 +325,7 @@ def for_scene(book):
         page_size_cm=book.get('page_size_cm'),
         cover_size_cm=book.get('cover_size_cm'),
         board_mm=book.get('board_mm'), paper_mm=book.get('paper_mm'),
-        block_mm=book.get('block_mm'), soft_cover=book.get('soft_cover'),
+        block_mm=book.get('block_mm'), soft_cover=book.get('soft_cover'), end_papers=end_papers(book),
         edge_image=_edge_image(book), edge_rgb=_edge_rgb(book),       # real size: the camera frames the Leather Journal's size
         page_count=book.get('page_count'),
         strap=has_strap(book), strap_image=_strap_image(book),

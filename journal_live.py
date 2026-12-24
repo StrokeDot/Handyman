@@ -72,6 +72,7 @@ class JournalPreview:
         self._lines = None                                 # the drawn page edges of a thick book
         self.edge_rgb = templates._edge_rgb(book)          # board edges in the cover's colour (or None)
         self.has_strap = templates.has_strap(book)
+        self.end_papers = templates.end_papers(book)
         self.strap_u, self.strap_hangs = 0.0, False        # set by the live view before drawing
         # which winding faces outwards: the top face's first triangle against the sheet's up direction
         v = G.solid_from_grid(G.sheet_state(0, 0.0, 0.0))
@@ -82,7 +83,8 @@ class JournalPreview:
     # ------------------------------------------------------------------ meshes
     def sheet(self, k, t, curve=1.0):
         key = (k, round(float(t), 4), round(G.OPEN_W, 4), round(G.OPEN_B, 4), round(float(curve), 4),
-               round(G.TURNED, 4), None if (t <= 0 and not G.BK) or G.COVER_THETA is None else round(G.COVER_THETA, 4), G.SPLIT)
+               round(G.TURNED, 4), None if (t <= 0 and not G.BK) or G.COVER_THETA is None else round(G.COVER_THETA, 4), G.SPLIT,
+               G.SHEET_T, G.TB)
         hit = self._cache.get(key)
         if hit is None:
             if len(self._cache) > 600:      # make room first: clearing after storing lost this sheet
@@ -93,8 +95,16 @@ class JournalPreview:
         return hit
 
     # ------------------------------------------------------------------ drawing
-    def draw(self, pose, tex, leather_rgb, paper_rgb):
-        """tex: {'front_ext','back_ext','front_in','back_in','spine', ('page', i) or 'paper_odd'/'paper_even'}."""
+    def draw(self, pose, tex, leather_rgb, paper_rgb, own=None):
+        """tex: {'front_ext','back_ext','front_in','back_in','spine', ('page', i) or 'paper_odd'/'paper_even'}.
+        own: with the owner's hands, own_hands.book_now()'s answer plus the strap's (points, corners, uv)."""
+        if own is not None:
+            gl.glPushMatrix()
+            try:
+                self._draw(own[0], 0.0, pose, tex, leather_rgb, paper_rgb, own)
+            finally:
+                gl.glPopMatrix()
+            return
         theta = G.pose_cover_angle(pose)
         G.set_split(pose.get('block_split', 0.0))
         prog = pose['sheet_progress']
@@ -107,26 +117,30 @@ class JournalPreview:
         finally:
             gl.glPopMatrix()
 
-    def _draw(self, theta, slide, pose, tex, leather_rgb, paper_rgb):
+    def _draw(self, theta, slide, pose, tex, leather_rgb, paper_rgb, own=None):
         gl.glTranslatef(slide, 0, 0)
         self._board(G.XB, tex.get('back_in'), tex.get('back_ext'), leather_rgb)
+        self._end_paper(False, G.XB, tex.get('paper_odd'), paper_rgb)
         gl.glPushMatrix()
-        pv = G.cover_pivot(theta)
+        pv = G.cover_pivot(theta) if own is None else own[1]
         gl.glTranslatef(float(pv[0]), 0.0, float(pv[1]))
         gl.glRotatef(math.degrees(-theta), 0, 1, 0)
         self._board(0.0, tex.get('front_ext'), tex.get('front_in'), leather_rgb)
+        self._end_paper(True, 0.0, tex.get('paper_even'), paper_rgb)
         if self.has_strap:
-            if self.strap_u < 1.0:
+            if own is None and self.strap_u < 1.0:
                 self._strap_shadow()
             self._strip('keeper', G.keeper_mesh, G.KEEPER_N, tex.get('strap'), leather_rgb)
         gl.glPopMatrix()
-        if self.has_strap:
+        if self.has_strap and own is not None:
+            self._own_strap(own[4], tex.get('strap'), leather_rgb)
+        elif self.has_strap:
             u, hangs = round(self.strap_u, 4), self.strap_hangs
             self._strip(('strap', u, hangs), lambda: G.strap_mesh(u, hangs), G.STRAP_N, tex.get('strap'), leather_rgb)
         self._spine(theta, tex.get('spine'), leather_rgb)
         edge = tuple(np.array(paper_rgb) * 0.78)
         prog = pose['sheet_progress']
-        ts = [float(prog[k]) if k < len(prog) else 0.0 for k in range(G.N_SHEETS)]
+        ts = [float(prog[k]) if k < len(prog) else 0.0 for k in range(G.N_SHEETS)] if own is None else own[3]
         cw = G.curve_weights(ts)          # only the visible spread is curved; pages under it are flat
         G.set_turned(ts)                  # the spine's crest sits between the turned and unturned pages
         if G.BK > 0.0:
@@ -134,7 +148,16 @@ class JournalPreview:
         for k in range(G.N_SHEETS):
             front = tex.get(('page', 2 * k)) or tex.get('paper_odd')
             back = tex.get(('page', 2 * k + 1)) or tex.get('paper_even')
-            self._sheet(k, ts[k], front, back, edge, cw[k])
+            self._sheet(k, ts[k], front, back, edge, cw[k], None if own is None else own[2][k])
+
+    def _own_strap(self, strap, tex, colour):
+        """The strap as the owner's fingers move it."""
+        v, corner, uv = strap
+        tris = corner.reshape(-1, 3).astype(np.int64)
+        v = v.astype(np.float32)
+        n = self._kept(('own strap', hash(v.tobytes())), lambda: _normals(v, tris))
+        self._mesh(np.ascontiguousarray(v[corner]), np.ascontiguousarray(n[corner]), np.arange(len(corner), dtype=np.uint32),
+                   tex, (1, 1, 1) if tex else tuple(colour), uv)
 
     # ------------------------------------------------------------------ thick books
     def _thick_book(self, tex, leather_rgb, paper_rgb):
@@ -144,7 +167,10 @@ class JournalPreview:
             if G.block_height(side) > 0.002:
                 self._block(side, state, tex, paper_rgb)
             hinge = self._kept(('hinge', side) + state, lambda s=side: self._ribbon(G.hinge_strip(s), G.HC / 2 - 0.01))
-            self._mesh(*hinge, None, tuple(leather_rgb))
+            page = tex.get('paper_odd') if side == 'R' else tex.get('paper_even')     # paper, as in a real book
+            n = len(hinge[0]) // 2
+            uv = np.array([(k / n, y) for y in (0, 1) for k in range(n)], np.float32)
+            self._mesh(*hinge, page, (1, 1, 1) if page else tuple(paper_rgb), uv)
         back = self._kept(('back',) + state, lambda: self._hollow())
         gl.glDisable(gl.GL_LIGHTING)
         self._mesh(*back, None, tuple(np.array(paper_rgb) * (0.70, 0.60, 0.44)))
@@ -153,6 +179,8 @@ class JournalPreview:
     def _kept(self, key, make):
         hit = self._cache.get(key)
         if hit is None:
+            if len(self._cache) > 600:
+                self._cache.clear()
             hit = self._cache[key] = make()
         return hit
 
@@ -332,6 +360,15 @@ class JournalPreview:
                 gl.glVertex3f(x, y, z)
         gl.glEnd()
 
+    def _end_paper(self, front, x0, tex, paper_rgb):
+        """The paper on the inside of a thick book's cover board."""
+        if G.BK <= 0.0 or not self.end_papers[0 if front else 1]:
+            return
+        v = G.end_paper(front).astype(np.float32) + np.array((x0, 0, 0), np.float32)
+        n = np.tile(np.array((0, 0, -1 if front else 1), np.float32), (4, 1))
+        uv = np.array(((0, 0), (1, 0), (1, 1), (0, 1)), np.float32)
+        self._mesh(v, n, np.array((0, 2, 1, 0, 3, 2) if front else (0, 1, 2, 0, 2, 3), np.uint32), tex, (1, 1, 1) if tex else tuple(paper_rgb), uv)
+
     def _spine(self, theta, tex, colour):
         c = G.spine_curve(theta, 24)
         hy = G.HC / 2
@@ -355,8 +392,13 @@ class JournalPreview:
         gl.glEnd()
         gl.glDisable(gl.GL_TEXTURE_2D)
 
-    def _sheet(self, k, t, tex_front, tex_back, edge, curve=1.0):
-        v, n = self.sheet(k, t, curve)
+    def _own_sheet(self, mid):
+        v = G.solid_from_grid(mid).astype(np.float32)
+        return v, _normals(v, np.concatenate([self.top, self.bottom]))
+
+    def _sheet(self, k, t, tex_front, tex_back, edge, curve=1.0, mid=None):
+        v, n = self.sheet(k, t, curve) if mid is None else \
+            self._kept(('own', hash(np.round(mid, 5).tobytes())), lambda: self._own_sheet(mid))
         gl.glEnableClientState(gl.GL_VERTEX_ARRAY)
         gl.glEnableClientState(gl.GL_NORMAL_ARRAY)
         gl.glVertexPointer(3, gl.GL_FLOAT, 0, v)

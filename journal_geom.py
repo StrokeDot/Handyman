@@ -390,6 +390,15 @@ def hinge_strip(side):
     return line + a['up'] * 0.0006
 
 
+def end_paper(front):
+    """Corners of the paper glued to the inside of a thick book's cover board, in the board's own frame
+    (x from its spine edge). A narrow border of the cover stays free round it."""
+    gap = 0.012 if SOFT else 0.03
+    z = -0.0006 if front else TB + 0.0006
+    y = HC / 2 - gap
+    return np.array([(0.0, -y, z), (WC - gap, -y, z), (WC - gap, y, z), (0.0, y, z)])
+
+
 def thick_back(n=40):
     """(n, 2): the backs of the pages from the right half's lowest seam over the crest to the left
     half's lowest one."""

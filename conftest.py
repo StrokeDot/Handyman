@@ -12,6 +12,8 @@ for _name, _folder in (('APPDATA', 'appdata'), ('MOTIONCRAFT_PROJECTS', 'project
     os.environ[_name] = os.path.join(_TEMP, _folder)
     os.makedirs(os.environ[_name])
 
+os.environ['MOTIONCRAFT_HANDS'] = os.path.join(_TEMP, 'no-hands')       # (never the owner's own hands)
+
 from PySide6 import QtCore  # noqa: E402
 
 _Real = QtCore.QSettings

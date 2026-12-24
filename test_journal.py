@@ -288,77 +288,6 @@ def test_travelling_curve_never_makes_pages_touch():
     G.configure(10, 1.4318, page_shape='flat')
 
 
-def test_the_hand_option_reaches_the_render_and_its_model_ships():
-    settings = dict(width=640, height=360, fps=24, start_hold=0.5, turn_seconds=1.0, pause=0.3, end_hold=0.5,
-                    curl=1.0, cam={'move': 'none'}, quality='Draft (fastest)', blend='Photo (keeps bright colours)',
-                    open_seconds=0, start_closed=False, page_count=6, hand=True)
-    book = templates.load(Path(__file__).parent / 'resources' / 'books' / 'leather-journal')
-    with tempfile.TemporaryDirectory() as tmp:
-        assert bb.make_job(settings, book, [], tmp)['hand'] is True
-        assert bb.make_job(dict(settings, hand=False), book, [], tmp)['hand'] is False
-    hand = Path(__file__).parent / 'resources' / 'hand' / 'hand.blend'
-    assert hand.exists() and hand.stat().st_size > 200_000
-    for pic in ('live_glove_albedo.png', 'live_glove_normal.png', 'live_glove_rough_ao.png',
-                'live_sleeve_albedo.png', 'live_sleeve_normal.png', 'fps_glove_hardknuckle_Base_color.png'):
-        assert (hand.parent / pic).stat().st_size > 1000          # (its pictures ship beside it)
-    assert (Path(__file__).parent / 'hand_scene.py').exists()
-
-
-def test_hand_look_choices_reach_the_render():
-    settings = dict(width=640, height=360, fps=24, start_hold=0.5, turn_seconds=1.0, pause=0.3, end_hold=0.5,
-                    curl=1.0, cam={'move': 'none'}, quality='Draft (fastest)', blend='Photo (keeps bright colours)',
-                    open_seconds=0, start_closed=False, page_count=6, hand=True)
-    book = templates.load(Path(__file__).parent / 'resources' / 'books' / 'leather-journal')
-    with tempfile.TemporaryDirectory() as tmp:
-        plain = bb.make_job(settings, book, [], tmp)
-        assert plain['hand_skin'] is None and plain['hand_sleeve'] is None          # built-in look
-        glove = bb.make_job(dict(settings, hand_skin='book-leather', hand_sleeve='/x/wool.png'), book, [], tmp)
-        assert glove['hand_skin'] and Path(glove['hand_skin']).exists()            # the cover's leather
-        assert glove['hand_sleeve'] == '/x/wool.png'
-
-
-def test_the_left_hand_holds_the_book_unless_turned_off():
-    settings = dict(width=640, height=360, fps=24, start_hold=0.5, turn_seconds=1.0, pause=0.3, end_hold=0.5,
-                    curl=1.0, cam={'move': 'none'}, quality='Draft (fastest)', blend='Photo (keeps bright colours)',
-                    open_seconds=0, start_closed=False, page_count=6, hand=True)
-    book = templates.load(Path(__file__).parent / 'resources' / 'books' / 'leather-journal')
-    with tempfile.TemporaryDirectory() as tmp:
-        assert bb.make_job(settings, book, [], tmp)['hand_left'] is True             # on by default
-        assert bb.make_job(dict(settings, hand_left=False), book, [], tmp)['hand_left'] is False
-        job = bb.make_job(settings, book, [], tmp)
-        assert job['hand_left_style'] == 'on' and job['hand_size'] == 1.0              # defaults
-        job = bb.make_job(dict(settings, hand_left_style='under', hand_size=85), book, [], tmp)
-        assert job['hand_left_style'] == 'under' and abs(job['hand_size'] - 0.85) < 1e-9
-        assert bb.make_job(dict(settings, hand_left_style='sideways', hand_size=5), book, [], tmp)['hand_size'] == 0.4
-        assert bb.make_job(dict(settings, hand_left_style='sideways'), book, [], tmp)['hand_left_style'] == 'on'
-
-
-def test_the_left_hand_moves_aside_for_the_right_one():
-    try:
-        import hand_scene as H                      # needs Blender's Python module (bpy)
-    except ImportError:
-        return
-    import numpy as np
-    a, b, d = H._seg_dist(np.array((0.0, 0, 0)), np.array((1.0, 0, 0)), np.array((0.5, 1, 0)), np.array((0.5, 2, 0)))
-    assert abs(d - 1.0) < 1e-9 and np.allclose(a, (0.5, 0, 0)) and np.allclose(b, (0.5, 1, 0))
-    poses = [[(0.0, 0, 0), (1.0, 0, 0), (0.0, 0, 1), 0.0, 1.0]] * 5 + [[(1.0, 0, 0), (0.0, 1, 0), (0.0, 0, 1), 1.0, 0.0]] * 5
-    sm = H._smooth_poses(poses, 1.2)
-    assert len(sm) == 10 and 0 < sm[5][0][0] < 1                                 # the join is eased
-    for p in sm:
-        assert abs(np.linalg.norm(p[1]) - 1) < 1e-9 and abs(np.dot(p[1], p[2])) < 1e-9   # still square
-
-
-def test_hand_bake_key_follows_what_moves_the_hands():
-    base = dict(fps=24, turn_seconds=1.4, pause=0.8, hand=True, hand_left=True, hand_size=1.0, width=640,
-                height=360, quality='draft', out_dir='/a', book={'page_size_cm': [15, 21]}, images=['x'])
-    k = bb.hand_bake_key(base)
-    assert k == bb.hand_bake_key(dict(base, width=1920, height=1080, quality='cycles', out_dir='/b'))
-    assert k != bb.hand_bake_key(dict(base, pause=1.6))
-    assert k != bb.hand_bake_key(dict(base, hand_left_style='under'))
-    assert k != bb.hand_bake_key(dict(base, hand_size=0.85))
-    assert bb.command_hand_bake('blender', 'j.json')[-3:] == [str(bb.HAND_BAKE_SCRIPT), '--', 'j.json']
-
-
 def test_render_scripts_use_no_undefined_names():
     """The Blender scripts only run inside Blender, so a name used but never set (0.21.0: the
     render failed at its very end) is not caught by importing them: check each function's source."""
@@ -380,7 +309,7 @@ def test_render_scripts_use_no_undefined_names():
                 out.add(n.name)
         return out
 
-    for name in ('journal_scene.py', 'hand_scene.py', 'hand_bake.py'):
+    for name in ('journal_scene.py', 'own_hands_scene.py'):
         tree = ast.parse((Path(__file__).parent / name).read_text(encoding='utf-8'))
         module = set(dir(builtins)) | {'__file__', '__name__'}
         for node in tree.body:                                   # module level: what it sets itself
@@ -440,24 +369,6 @@ def test_the_strap_is_undone_before_the_cover_opens():
         u = [G.strap_u_at(f, start, 60, True) for f in range(start + 2)]
         assert u[0] == 0.0 and u[start] == 1.0 and u == sorted(u)
     assert G.strap_u_at(0, 0, 60, False) == 1.0
-
-
-def test_the_hand_models_artist_is_credited_with_a_link():
-    import app
-    assert 'https://sketchfab.com/teenjust500' in app.SOURCES_HTML
-    assert 'CC BY 4.0' in app.SOURCES_HTML and 'Hand With Gloves' in app.SOURCES_HTML
-
-
-def test_captured_turn_motion_ships():
-    """The page turns captured from RDR2 are packaged and well formed."""
-    import os
-    import numpy as np
-    d = np.load(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'resources', 'hand', 'rdr2_turns.npz'))
-    for k in ('fwd', 'back'):
-        assert d[k].shape[1] == 6 and len(d[k]) > 30 and np.isfinite(d[k]).all()
-        a, b = d[k + '_marks']
-        assert a < b
-    assert 0.9 < float(d['rest'][0]) < 1.1          # resting on the right edge
 
 
 def test_the_two_open_pages_touch_at_the_gutter_with_no_gap_to_see_through():

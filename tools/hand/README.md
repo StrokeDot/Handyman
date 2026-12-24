@@ -1,5 +1,8 @@
 # How resources/hand/hand.blend is made
 
+> 2026-12-24: the gloved hand is out of the app. These notes and scripts are its history. The hands now are
+> the owner's own: `own_hands_export.py`, `own_hands_bake.py`, `own_hands_pack.py` (private data, never committed).
+
 The hand is an artist-made first-person arm: **"Hand With Gloves" by JUST (@teenjust500)**,
 Sketchfab, licensed CC BY 4.0
 (https://sketchfab.com/3d-models/hand-with-gloves-5a6a434b8ec943ffacc581358781eecb). Credit it

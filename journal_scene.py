@@ -460,22 +460,36 @@ def hinge_coords(side):
     return np.array([(x, yy, z) for yy in (-half, half) for x, z in line])
 
 
-def hinge_objects(root, material):
-    """The end papers' hinges of a thick book: from the crest down to each board."""
+def hinge_objects(root, paper_odd, paper_even):
+    """The end papers' hinges of a thick book: paper from the crest down to each board, as in a real book
+    (in the cover's leather it read as a bare brown strip beside the pages)."""
     out = {}
     if G.BK <= 0.0:
         return out
     n = G.HINGE_N
-    for side in 'RL':
+    for side, paper in (('R', paper_odd), ('L', paper_even)):
         me = bpy.data.meshes.new(f'Hinge{side}')
         me.from_pydata([(0, 0, 0)] * (2 * n), [], [(k, k + 1, n + k + 1, n + k) for k in range(n - 1)])
         me.polygons.foreach_set('use_smooth', [True] * (n - 1))
         me.uv_layers.new(name='UVMap').data.foreach_set(
             'uv', [c for k in range(n - 1) for c in (k / n, 0, (k + 1) / n, 0, (k + 1) / n, 1, k / n, 1)])
         ob = new_object(f'Hinge{side}', me, root)
-        ob.data.materials.append(material)
+        ob.data.materials.append(page_material(f'EndPaper{side}', paper, None))
         out[side] = ob
     return out
+
+
+def end_papers(book, pivot, back_board, paper_odd, paper_even):
+    """The paper glued to the inside of a thick book's covers; its hinge runs on from it to the pages."""
+    if G.BK <= 0.0:
+        return
+    for on, name, parent, paper in zip(book.get('end_papers') or (), ('EndPaperFront', 'EndPaperBack'),
+                                       (pivot, back_board), (paper_even, paper_odd)):
+        if on:
+            me = bpy.data.meshes.new(name)
+            me.from_pydata([tuple(p) for p in G.end_paper(parent is pivot)], [], [(0, 1, 2, 3)])
+            me.uv_layers.new(name='UVMap').data.foreach_set('uv', (0, 0, 1, 0, 1, 1, 0, 1))
+            new_object(name, me, parent).data.materials.append(page_material(name, paper, None))
 
 
 def pose_thick(blocks, hinges):
@@ -583,7 +597,8 @@ def build(job):
             ob.data.materials.append(m)
         obs.append(ob)
     blocks = block_objects(root, paper_odd, paper_even)
-    hinges = hinge_objects(root, m_leather)
+    hinges = hinge_objects(root, paper_odd, paper_even)
+    end_papers(book, pivot, bb, paper_odd, paper_even)
     strap = build_strap(root, pivot, book, m_leather, is_held_up(job)) if book.get('strap') else None
     return root, pivot, sp, core, obs, strap, (blocks, hinges)
 
@@ -621,8 +636,7 @@ def strap_series(sc, fps):
 
 def is_held_up(job):
     """The book is held up in the hand (no table under it)."""
-    return job.get('opening_style') == 'cinematic' or (
-        bool(job.get('hand')) and job.get('hand_left', True) and job.get('hand_left_style') == 'under')
+    return job.get('opening_style') == 'cinematic' or bool(job.get('own_hands'))
 
 
 def sheet_coords(k, t, curve=1.0):
@@ -702,57 +716,36 @@ def tune_cycles(scene):
         f'{" on GPU" if gpu else ""}')
 
 
-def make_hands(job, root, sc, n_sheets, strap_u, held_up):
-    """The hands and their poses for every frame: (hand, plan, left hand, left plan), each None
-    when not shown. Shared by the render and the live view's hand bake (hand_bake.py), so the
-    live view moves exactly as the video."""
-    if not job.get('hand') or sc.opening_style == 'cinematic':
-        return None, None, None, None
-    import hand_scene
+def make_hands(job, root, sc, strap):
+    """The owner's own hands (own_hands.py), or None. Their strap, which the fingers hold, replaces ours."""
+    if not job.get('own_hands'):
+        return None
+    from own_hands_scene import OwnHands
+    hands = OwnHands(job, sc, root, strap is not None)
+    if strap is not None:
+        hands.ob['OwnStrap'].data.materials.append(strap.data.materials[0])
+        bpy.data.objects.remove(strap)
+    return hands
 
-    def state_at(f):
-        pose = sc.evaluate(f)
-        theta = G.pose_cover_angle(pose)
-        G.set_split(pose.get('block_split', 0.0))
-        G.set_opening(theta)
-        prog = pose['sheet_progress']
-        ts = [float(prog[k]) if k < len(prog) else 0.0 for k in range(n_sheets)]
-        G.set_turned(ts)
-        return ts, G.curve_weights(ts), theta
-    cm = (job['book'].get('page_size_cm') or [G.REF_PAGE_CM[0]])[0]
-    # a smaller hand on this book looks just like a real-size hand on a bigger book
-    cm = float(cm) / min(max(float(job.get('hand_size') or 1.0), 0.4), 2.0)
-    # holding the book up (as Arthur Morgan does) the right arm comes up from below too
-    hand = hand_scene.Hand(root, float(cm), G.H / 2,
-                           shoulder_cm=hand_scene.RIGHT_SHOULDER_UNDER_CM if held_up else None,
-                           elbow_floor=hand_scene.RIGHT_ELBOW_UNDER_CM if held_up else True)
-    # (its elbow stays up: reaching over to the left page, the forearm goes over the book, not through it)
-    if held_up:
-        hand.elbow_pole = hand_scene.RIGHT_ELBOW_POLE
-    hand.set_look(job.get('hand_skin'), job.get('hand_sleeve'))
-    if job.get('hand_motion', 'rdr2') == 'rdr2':
-        # Arthur Morgan's own motion, captured from the game (hand_capture.py)
-        import hand_capture
-        hand_plan = hand_capture.plan_rdr2(hand, sc.frames, job['fps'], state_at, strap_u, held_up)
-        if strap_u and strap_u[0] < 1.0:
-            # the capture has no strap: the hand undoes it by the planned motion, then goes on as captured
-            undo = hand_scene.plan(hand, sc.frames, job['fps'], state_at, strap_u, held_up)
-            a = next(f for f, su in enumerate(strap_u) if su >= hand_scene.STRAP_LET_GO)
-            b = max(a + 1, next((f for f in range(sc.frames) if state_at(f)[2] > 1e-3), sc.frames - 1))
-            hand_plan = [undo[f] if f <= a else hand_plan[f] if f >= b else
-                         hand_scene._blend(undo[f], hand_plan[f], (f - a) / (b - a)) for f in range(sc.frames)]
-    else:
-        hand_plan = hand_scene.plan(hand, sc.frames, job['fps'], state_at, strap_u, held_up)
-    left = left_plan = None
-    if job.get('hand_left', True):                 # the left hand holds the book
-        style = 'under' if held_up else 'on'
-        left = hand_scene.Hand(root, float(cm), G.H / 2, mirror=True,
-                               shoulder_cm=hand_scene.LEFT_SHOULDER_UNDER_CM if held_up else None,
-                               elbow_floor=not held_up)
-        left.set_look(job.get('hand_skin'), job.get('hand_sleeve'))
-        left_plan = hand_scene.plan_left(left, sc.frames, job['fps'], state_at, hand_plan, style)
-    log('INFO hand turns the pages')
-    return hand, hand_plan, left, left_plan
+
+def pose_hands(hands, f, pose, root, pivot, sp, core, obs, joint):
+    """Sets everything for one frame of the owner's hands. Returns a key that changes when something moved."""
+    from mathutils import Matrix
+    from own_hands import book_now
+    p = hands.player.at(f)
+    theta, hinge, sheets, ts = book_now(hands.player, f, pose)
+    root.matrix_basis = Matrix(p['book'].tolist())
+    pivot.rotation_euler = (0.0, -theta, 0.0)
+    pivot.location = (float(hinge[0]), 0.0, float(hinge[1]))
+    if joint is not None:
+        joint.hide_render = G._spine_roll(theta) < 0.999
+    set_coords(sp.data, spine_coords(theta))
+    set_coords(core.data, core_coords(theta))
+    for ob, mid in zip(obs, sheets):
+        set_coords(ob.data, G.solid_from_grid(mid))
+    hands.apply(p)
+    parts = [p['book'], p['R_skin_mats'], p['L_skin_mats'], p['R_shapes'], p['ring'], *sheets, [theta, p['press']]]
+    return tuple(np.round(np.asarray(a, float), 6).tobytes() for a in parts)
 
 
 def job_scene(job):
@@ -799,7 +792,7 @@ def main(recorder=None):
     sc = job_scene(job)
     turns = layout_pages(len(job.get('images') or []))[0]   # (as written to sequence.json)
     strap_u = strap_series(sc, job['fps']) if strap else None
-    hand, hand_plan, left, left_plan = make_hands(job, root, sc, len(obs), strap_u, held_up)
+    hands = make_hands(job, root, sc, strap)
     frames = job.get('frames') or list(range(sc.frames))
     total_frames = len(frames)
     offset = 0
@@ -815,7 +808,7 @@ def main(recorder=None):
     last_key, last_path = None, None
     last_su = None
     base_loc = tuple(root.location)
-    if cinematic:
+    if cinematic or hands:
         parent_book_motion(root, base_loc)
     last_theta = None
     joint = bpy.data.objects.get('Joint')   # fills the open book's groove: only there once the cover lies open
@@ -824,6 +817,24 @@ def main(recorder=None):
     log(f'TOTAL {len(frames)}')
     for i, f in enumerate(frames):
         pose = sc.evaluate(f)
+        if hands:                      # the owner's hands: hands, pages, covers and strap move together
+            now = pose_hands(hands, f, pose, root, pivot, sp, core, obs, joint)
+            if recorder is not None:
+                place_camera(cam, job, pose['camera_frac'])
+                recorder.frame(f)
+            else:
+                place_camera(cam, job, pose['camera_frac'])
+                path = os.path.join(out, f'frame_{offset + i:06d}.png')
+                key = now + (0 if job['cam'].get('move', 'none') == 'none' else round(float(pose['camera_frac']), 6),)
+                if key == last_key and last_path:
+                    shutil.copyfile(last_path, path)
+                else:
+                    sc_b.frame_current = f
+                    sc_b.render.filepath = path
+                    bpy.ops.render.render(write_still=True)
+                    last_key, last_path = key, path
+            log(f'PROGRESS {i + 1} {len(frames)}')
+            continue
         theta = G.pose_cover_angle(pose)
         prog = pose['sheet_progress']
         ts = [float(prog[k]) if k < len(prog) else 0.0 for k in range(len(obs))]
@@ -863,19 +874,10 @@ def main(recorder=None):
                 set_coords(strap.data, G.strap_mesh(su, held_up)[0])
                 last_su = su
             strap_key = round(su, 5)
-        hand_key = None
-        if hand_plan is not None:
-            hp = hand_plan[min(f, len(hand_plan) - 1)]
-            hand.apply(hp)
-            hand_key = tuple(round(float(x), 5) for part in hp[:3] for x in part) + tuple(round(float(x), 4) for x in hp[3:])
-        if left_plan is not None:
-            lp = left_plan[min(f, len(left_plan) - 1)]
-            left.apply(lp)
-            hand_key = (hand_key, tuple(round(float(x), 5) for part in lp[:3] for x in part))
         path = os.path.join(out, f'frame_{offset + i:06d}.png')
         cam_key = None if job['cam'].get('move', 'none') == 'none' else round(float(pose['camera_frac']), 6)
         key = (round(theta, 7), w_open, tuple(round(float(x), 7) for x in prog), cam_key,
-               round(float(pose.get('cover_slide', 0.0)), 7), pose['book_motion'], hand_key, strap_key)
+               round(float(pose.get('cover_slide', 0.0)), 7), pose['book_motion'], strap_key)
         if recorder is not None:
             recorder.frame(f)
         elif key == last_key and last_path:

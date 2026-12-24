@@ -14,7 +14,6 @@ SCENE_SCRIPT = paths.resource_dir() / 'book_scene.py'
 JOURNAL_SCRIPT = paths.resource_dir() / 'journal_scene.py'
 GLTF_SCRIPT = paths.resource_dir() / 'image_book_export.py'
 BLEND_SCRIPT = paths.resource_dir() / 'blend_export.py'
-HAND_BAKE_SCRIPT = paths.resource_dir() / 'hand_bake.py'
 NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
 
 QUALITY = {'Draft (fastest)': 'draft', 'Final (recommended)': 'final', 'Photoreal (Cycles, slow)': 'cycles'}
@@ -85,6 +84,16 @@ def blender_version(path):
     return m.group(1) if m else None
 
 
+def _own_hands(settings, book):
+    """What the render needs for the owner's own hands (own_hands.py), or None without them."""
+    import own_hands
+    if not settings.get('hand') or settings.get('opening_style') == 'cinematic' \
+            or own_hands.why_not(book, settings.get('page_count')):
+        return None
+    return dict(folder=str(own_hands.folder()), right=True, left=bool(settings.get('hand_left', True)),
+                ring=bool(settings.get('hand_ring', True)))
+
+
 def make_job(settings, book, images, out_dir, frames=None, width=None, height=None, quality=None,
              pages=None):
     """settings: plain dict of the UI choices (labels are translated here).
@@ -99,6 +108,10 @@ def make_job(settings, book, images, out_dir, frames=None, width=None, height=No
     # Base paper is its own user-selectable texture. Page content is assigned per side only, so a
     # page carrying text or an illustration is never duplicated onto unassigned sides.
     scene_book['base_paper_image'] = scene_book.get('paper_image')
+    hands = _own_hands(settings, scene_book)
+    if hands:
+        import own_hands
+        scene_book = own_hands.fitted(scene_book)
     return dict(
         images=[str(p) if p else None for p in images],
         out_dir=str(out_dir),
@@ -126,13 +139,7 @@ def make_job(settings, book, images, out_dir, frames=None, width=None, height=No
         transform=dict(settings.get('transform') or {}),
         page_shape=str(settings.get('page_shape') or 'flat'),
         turn_style=str(settings.get('turn_style') or 'natural'),
-        hand=bool(settings.get('hand')) and settings.get('opening_style') != 'cinematic',
-        hand_left=bool(settings.get('hand_left', True)),
-        hand_left_style='under' if settings.get('hand_left_style') == 'under' else 'on',
-        hand_size=min(max(float(settings.get('hand_size') or 100) / 100.0, 0.4), 2.0),
-        hand_skin=(scene_book.get('leather_image') if settings.get('hand_skin') == 'book-leather'
-                   else settings.get('hand_skin') or None),
-        hand_sleeve=settings.get('hand_sleeve') or None,
+        own_hands=hands,
         book=scene_book,
         # A full-bleed page image (parchment included) must REPLACE the procedural paper: no inset,
         # no partial blend. The margin/strength only make sense for ink artwork printed onto paper.
@@ -177,29 +184,6 @@ def command_gltf(blender, job_path):
     return [blender, '-b', '--factory-startup', '-noaudio', '-P', str(GLTF_SCRIPT), '--', str(job_path)]
 
 
-def command_hand_bake(blender, job_path):
-    """Blender works out the hands' movement for the live view (no rendering)."""
-    return [blender, '-b', '--factory-startup', '-noaudio', '-P', str(HAND_BAKE_SCRIPT), '--', str(job_path)]
-
-
-def hand_bake_key(job):
-    """What the hands' movement depends on (not the picture size, quality or output folder)."""
-    import hashlib
-    skip = {'out_dir', 'width', 'height', 'quality', 'samples', 'frames', 'chunk', 'cam', 'blend',
-            'mov', 'webm', 'keep_png', 'hand_bake_out', 'images'}
-    keep = {k: v for k, v in job.items() if k not in skip}
-    keep['page_total'] = len(job.get('images') or [])
-    # (a new hand model, or new movement code, means baking again)
-    stamp = []
-    for rel in ('hand_scene.py', 'hand_capture.py', 'hand_bake.py', os.path.join('resources', 'hand', 'hand.blend'),
-                os.path.join('resources', 'hand', 'rdr2_turns.npz')):
-        try:
-            p = HAND_BAKE_SCRIPT.parent / rel
-            stamp.append(f'{os.path.getmtime(p)}:{os.path.getsize(p)}')
-        except OSError:
-            stamp.append('0')
-    raw = json.dumps(keep, sort_keys=True, default=str) + '|'.join(stamp)
-    return hashlib.sha1(raw.encode('utf-8')).hexdigest()[:20]
 
 
 def parse_line(line):
