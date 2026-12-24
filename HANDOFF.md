@@ -30,7 +30,7 @@ Older versions: git log -p -- HANDOFF.md. Before that: the handoffs folder (H = 
   wear its own cover, fitted with the app's crop tool, not the brown one.
 
 ## Current state
-- NOT PUSHED: 8a794b4, 8be48fb, cedbc6d, 7d4330e (own hands) and this file, **branch feature/book-templates** (own folder D:\Programs\MotionCraft-book-templates, cut from feature/book-types;
+- Pushed 2026-12-24 by HENRY II on the owner's OK: up to `3bdab6e` (public repo Handyman), **branch feature/book-templates** (own folder D:\Programs\MotionCraft-book-templates, cut from feature/book-types;
   not merged into anything). The four templates stand first in "Book type" (Change book design). New per book: `block_mm`
   (all the paper) and `soft_cover`.
 - **Thick books** (`journal_geom`, "thick books"): BK = the still paper, SPLIT = share of it on the left, set per frame from
@@ -47,8 +47,7 @@ Older versions: git log -p -- HANDOFF.md. Before that: the handoffs folder (H = 
 - Thick books: end paper inside the covers and on the hinge strip (a chosen inside picture wins).
 - Installed in %LOCALAPPDATA%\Programs\MotionCraft on 2026-12-24, built from **this** folder (build here, not in D:\Programs\MotionCraft), not opened by HENRY II.
   Roll back: close MotionCraft, copy the content of MotionCraft-0.31.0-backup-20261224-1200 (beside it) over it.
-- Also not pushed: bae0896, 74f491b, 4791096 (book types, crops) and this file, branch feature/book-types, which stands on 830205b (new layout),
-  8f95a16, 395aa0a, 75e7e5a (glow), 8ceeaaa of fix/closeup-zoom-500, also not pushed. Nothing merged
+- Also pushed that day: branch feature/book-types up to `66af306`. Nothing merged
   into main, APP_VERSION still 0.31.0, no release.
 - **Book sizes: `resources/book_types.json`** (name, page and cover cm, board and paper mm, kind, source, what is a guess).
   The hand animations are tested on exactly these: change a number there only together with the Blender session.
