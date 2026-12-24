@@ -162,7 +162,7 @@ def sizes(job):
         import journal_geom as G
         cm = float((book.get('page_size_cm') or G.REF_PAGE_CM)[0])
         rows = [('Page (width x height)', (G.W, G.H)), ('Cover (width x height)', (G.WC, G.HC)),
-                ('Page block thickness', (G.T,)), ('Cover board thickness', (G.TB,))]
+                ('Page block thickness', (G.T + G.BK,)), ('Cover board thickness', (G.TB,))]
         count = G.N_SHEETS
     else:
         import book_scene as bs

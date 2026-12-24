@@ -113,9 +113,10 @@ def new_object(name, mesh, parent=None):
     return ob
 
 
-def page_edge_material():
-    """Stacked paper seen edge-on: fine sheet lines plus mottled ageing."""
-    mat = bpy.data.materials.new('PageEdge')
+def page_edge_material(block=0.0):
+    """Stacked paper seen edge-on: fine sheet lines plus mottled ageing. block: the height of a still
+    block of pages; its lines then follow the pile (its own texture coordinates), also when it swings."""
+    mat = bpy.data.materials.new('BlockEdge' if block else 'PageEdge')
     nt, bsdf, out = principled(mat)
     tc = nt.nodes.new('ShaderNodeTexCoord')
     sep = nt.nodes.new('ShaderNodeSeparateXYZ')
@@ -127,6 +128,11 @@ def page_edge_material():
     wave.inputs['Distortion'].default_value = 2.0
     wave.inputs['Detail'].default_value = 2.0
     nt.links.new(tc.outputs['Object'], wave.inputs['Vector'])
+    if block:
+        wave.bands_direction = 'Y'
+        wave.inputs['Scale'].default_value = block / 0.0045 / 3.0          # (a band is about 1/3 at scale 1)
+        wave.inputs['Distortion'].default_value = 1.0
+        nt.links.new(tc.outputs['UV'], wave.inputs['Vector'])
     nz = nt.nodes.new('ShaderNodeTexNoise')
     nz.inputs['Scale'].default_value = 25.0
     nt.links.new(tc.outputs['Object'], nz.inputs['Vector'])
@@ -293,7 +299,7 @@ def board_mesh(name, rad=0.035, seg=6):
 
 def bevel(ob, width=0.010, segs=3):
     m = ob.modifiers.new('Bevel', 'BEVEL')
-    m.width = width
+    m.width = min(width, 0.3 * G.TB)
     m.segments = segs
     m.limit_method = 'ANGLE'
     m.harden_normals = False
@@ -306,6 +312,10 @@ SPINE_N = 40
 SPINE_LEATHER = 0.008
 
 
+def spine_leather():
+    return min(SPINE_LEATHER, 0.8 * G.TB)              # a paper spine is as thin as its cover
+
+
 def spine_coords(theta):
     c = G.spine_curve(theta, SPINE_N)                     # outer surface, from back board to front board
     tang = np.gradient(c, axis=0)
@@ -314,8 +324,8 @@ def spine_coords(theta):
     # Open, the leather's thickness goes under the hump (to the table side): added on top, its
     # inner face rose above the pages' bound edges and showed as a dark band between the pages.
     f = G._spine_roll(theta)
-    ci = c + inward * SPINE_LEATHER * (1.0 - f)
-    c = c - inward * SPINE_LEATHER * f
+    ci = c + inward * spine_leather() * (1.0 - f)
+    c = c - inward * spine_leather() * f
     out = []
     for yy in (-G.HC / 2, G.HC / 2):
         out += [(x, yy, z) for x, z in c]
@@ -351,14 +361,16 @@ def core_coords(theta):
     c = G.spine_curve(theta, SPINE_N)
     tang = np.gradient(c, axis=0)
     tang /= np.linalg.norm(tang, axis=1, keepdims=True)
-    ci = c + np.c_[tang[:, 1], -tang[:, 0]] * (SPINE_LEATHER * (1.0 - G._spine_roll(theta)) + 0.001)
+    ci = c + np.c_[tang[:, 1], -tang[:, 0]] * (spine_leather() * (1.0 - G._spine_roll(theta)) + 0.001)
     # the other side of the filler follows the seams (a column when closed, the hump when open)
-    seams = np.array([G.core_seam(jj) for jj in range(G.N_SHEETS)]) - np.array([0.0, 0.0012])
+    seams = np.array([G.core_seam(jj) for jj in range(G.N_SHEETS)]) if G.BK <= 0.0 else G.thick_back(SPINE_N)
+    seams = seams - np.array([0.0, 0.0012])
     tt = np.linspace(0, 1, SPINE_N)
     ts = np.linspace(0, 1, len(seams))
     line = np.c_[np.interp(tt, ts, seams[:, 0]), np.interp(tt, ts, seams[:, 1])]
     out = []
-    for yy in (-G.H / 2 - 0.004, G.H / 2 + 0.004):
+    end = G.H / 2 + (0.004 if G.BK <= 0.0 else -0.002)     # a thick book's hollow back stays behind the pages' ends
+    for yy in (-end, end):
         out += [(x, yy, z) for x, z in ci] + [(x, yy, z) for x, z in line]
     return np.array(out)
 
@@ -418,6 +430,65 @@ def page_material(name, paper, content, roughness=0.72):
     return mat
 
 
+def block_objects(root, paper_odd, paper_even):
+    """The still pages of a thick book, right and left ({} for a book that is only its sheets)."""
+    out = {}
+    if G.BK <= 0.0:
+        return out
+    for side, paper in (('R', paper_odd), ('L', paper_even)):
+        top, bottom, edge, uvs = G.block_faces(side)
+        faces = top + bottom + edge
+        me = bpy.data.meshes.new(f'PageBlock{side}')
+        me.from_pydata([(0, 0, 0)] * len(uvs), [], faces)
+        me.polygons.foreach_set('material_index', [0] * (len(top) + len(bottom)) + [1] * len(edge))
+        me.polygons.foreach_set('use_smooth', [True] * (len(top) + len(bottom)) + [False] * len(edge))
+        uv = me.uv_layers.new(name='UVMap')
+        flat = []
+        for q in faces:
+            for v in q:
+                flat += [float(uvs[v][0]), float(uvs[v][1])]
+        uv.data.foreach_set('uv', flat)
+        ob = new_object(f'PageBlock{side}', me, root)
+        ob.data.materials.append(page_material(f'BlockPaper{side}', paper, None))
+        ob.data.materials.append(page_edge_material(G.BK))
+        out[side] = ob
+    return out
+
+
+def hinge_coords(side):
+    line, half = G.hinge_strip(side), G.HC / 2 - 0.01
+    return np.array([(x, yy, z) for yy in (-half, half) for x, z in line])
+
+
+def hinge_objects(root, material):
+    """The end papers' hinges of a thick book: from the crest down to each board."""
+    out = {}
+    if G.BK <= 0.0:
+        return out
+    n = G.HINGE_N
+    for side in 'RL':
+        me = bpy.data.meshes.new(f'Hinge{side}')
+        me.from_pydata([(0, 0, 0)] * (2 * n), [], [(k, k + 1, n + k + 1, n + k) for k in range(n - 1)])
+        me.polygons.foreach_set('use_smooth', [True] * (n - 1))
+        me.uv_layers.new(name='UVMap').data.foreach_set(
+            'uv', [c for k in range(n - 1) for c in (k / n, 0, (k + 1) / n, 0, (k + 1) / n, 1, k / n, 1)])
+        ob = new_object(f'Hinge{side}', me, root)
+        ob.data.materials.append(material)
+        out[side] = ob
+    return out
+
+
+def pose_thick(blocks, hinges):
+    """Shape the still pages and the hinges for the opening and turned pages now set in G."""
+    for side, ob in blocks.items():
+        co = G.block_mesh(side)[0]
+        if G.block_height(side) < 0.002:       # nothing on this side: folded away inside the back board
+            co = np.tile((G.W / 2, 0.0, G.TB / 2), (len(co), 1))
+        set_coords(ob.data, co)
+    for side, ob in hinges.items():
+        set_coords(ob.data, hinge_coords(side))
+
+
 def surface(name, path, fallback_rgb, **kw):
     if path and os.path.exists(path):
         return image_material(name, path, **kw)
@@ -449,6 +520,8 @@ def build(job):
     # the back of the text block only shows through the gutter between the pages: deep shadow, like
     # the live view's thin dark line (a lit mid-brown read as a brown band down the middle)
     m_core = color_material('TextBlockBack', (0.018, 0.011, 0.007), 1.0, noise=0.1)
+    if G.SOFT:                                 # a paper cover is glued to the pages: paper up to the spine
+        m_core = color_material('TextBlockBack', (0.42, 0.33, 0.20), 0.95, noise=0.15)
     paper = book.get('paper_image')
     paper_odd = book.get('paper_odd_image') or paper
     paper_even = book.get('paper_even_image') or paper
@@ -461,6 +534,8 @@ def build(job):
     root.scale = tuple(float(v) for v in tf.get('scale', (1.0, 1.0, 1.0)))
 
     corner = float(book.get('board_corner') or 0.035 / 1.08) * G.WC     # as round as the cover art's corners
+    if G.SOFT:
+        corner = G.RC
     bb = new_object('BackBoard', board_mesh('BackBoard', rad=corner), root)
     bb.location = (G.XB, 0, 0)
     for m in (m_pd_b, m_back, m_leather):
@@ -492,9 +567,10 @@ def build(job):
                       [(k, k + 1, 9 + k, 8 + k) for k in range(7)])
     jr_me.uv_layers.new(name='UVMap').data.foreach_set(
         'uv', [c for k in range(7) for c in (k / 7, 0, (k + 1) / 7, 0, (k + 1) / 7, 1, k / 7, 1)])
-    jr = new_object('Joint', jr_me, root)
-    jr.data.materials.append(surface('JointStrip', book.get('joint_image') or book.get('leather_image'),
-                                     leather_rgb, roughness=0.55, bump=0.3))
+    if G.BK <= 0.0:
+        jr = new_object('Joint', jr_me, root)
+        jr.data.materials.append(surface('JointStrip', book.get('joint_image') or book.get('leather_image'),
+                                         leather_rgb, roughness=0.55, bump=0.3))
 
     # sheets: sheet k (0 = first sheet inside the cover) carries images[2k] (front) and images[2k+1] (back)
     get = lambda i: images[i] if 0 <= i < len(images) else None  # noqa: E731
@@ -506,8 +582,10 @@ def build(job):
                   page_material(f'Page{2 * k + 2:03d}', paper_even, get(2 * k + 1)), m_edge):
             ob.data.materials.append(m)
         obs.append(ob)
+    blocks = block_objects(root, paper_odd, paper_even)
+    hinges = hinge_objects(root, m_leather)
     strap = build_strap(root, pivot, book, m_leather, is_held_up(job)) if book.get('strap') else None
-    return root, pivot, sp, core, obs, strap
+    return root, pivot, sp, core, obs, strap, (blocks, hinges)
 
 
 def _strip_object(name, points, rows, parent, material):
@@ -635,6 +713,7 @@ def make_hands(job, root, sc, n_sheets, strap_u, held_up):
     def state_at(f):
         pose = sc.evaluate(f)
         theta = G.pose_cover_angle(pose)
+        G.set_split(pose.get('block_split', 0.0))
         G.set_opening(theta)
         prog = pose['sheet_progress']
         ts = [float(prog[k]) if k < len(prog) else 0.0 for k in range(n_sheets)]
@@ -703,7 +782,7 @@ def main(recorder=None):
     sc_b.view_settings.exposure = -1.25
     if sc_b.render.engine == 'CYCLES':
         tune_cycles(sc_b)
-    root, pivot, sp, core, obs, strap = build(job)
+    root, pivot, sp, core, obs, strap, thick = build(job)
     setup_lights_world()
     cinematic = job.get('opening_style') == 'cinematic'
     held_up = is_held_up(job)
@@ -740,14 +819,18 @@ def main(recorder=None):
         parent_book_motion(root, base_loc)
     last_theta = None
     joint = bpy.data.objects.get('Joint')   # fills the open book's groove: only there once the cover lies open
-    last_core = None
+    last_core = last_thick = None
     started = time.time()
     log(f'TOTAL {len(frames)}')
     for i, f in enumerate(frames):
         pose = sc.evaluate(f)
         theta = G.pose_cover_angle(pose)
+        prog = pose['sheet_progress']
+        ts = [float(prog[k]) if k < len(prog) else 0.0 for k in range(len(obs))]
+        turned = round(G.set_turned(ts), 6)   # the spine's crest sits between turned and unturned pages
+        G.set_split(pose.get('block_split', 0.0))
         w_open = G.set_opening(theta)            # pages relax into their curve as the cover opens
-        w_open = (round(w_open, 7), round(G.OPEN_B, 7))   # ...and the spine rolls open under them
+        w_open = (round(w_open, 7), round(G.OPEN_B, 7), round(theta, 7) if G.BK else None, G.SPLIT)   # ...and the spine rolls open under them
         if w_open != last_w:
             last = [None] * len(obs)
             last_w = w_open
@@ -755,17 +838,17 @@ def main(recorder=None):
         pivot.rotation_euler = (0.0, -theta, 0.0)
         pv = G.cover_pivot(theta)
         pivot.location = (float(pv[0]), 0.0, float(pv[1]))
-        prog = pose['sheet_progress']
-        ts = [float(prog[k]) if k < len(prog) else 0.0 for k in range(len(obs))]
-        turned = round(G.set_turned(ts), 6)   # the spine's crest sits between turned and unturned pages
-        if theta != last_theta:
+        if G.BK and (w_open, turned) != last_thick:
+            pose_thick(*thick)
+            last_thick = (w_open, turned)
+        if (theta, turned if G.BK else None, G.SPLIT) != last_theta:
             if joint is not None:     # it never moves: while the cover rises it lay out beside the book
                 joint.hide_render = G._spine_roll(theta) < 0.999
             set_coords(sp.data, spine_coords(theta))
-            last_theta = theta
-        if (theta, turned) != last_core:
+            last_theta = (theta, turned if G.BK else None, G.SPLIT)
+        if (theta, turned, G.SPLIT) != last_core:
             set_coords(core.data, core_coords(theta))
-            last_core = (theta, turned)
+            last_core = (theta, turned, G.SPLIT)
         place_camera(cam, job, pose['camera_frac'])
         cw = G.curve_weights(ts)          # only the visible spread is curved; pages under it are flat
         for k, ob in enumerate(obs):

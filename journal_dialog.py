@@ -310,7 +310,7 @@ class JournalDialog(QDialog):
         g = QGroupBox('Thickness and edges')
         f = QFormLayout(g)
         self.board_mm = QDoubleSpinBox()
-        self.board_mm.setRange(1.0, 10.0)
+        self.board_mm.setRange(0.2, 10.0)
         self.board_mm.setSingleStep(0.2)
         self.board_mm.setDecimals(1)
         self.board_mm.setSuffix(' mm')
@@ -326,6 +326,19 @@ class JournalDialog(QDialog):
         self.paper_mm.setToolTip('How thick one sheet of paper is (the Leather Journal: 0.45 mm). '
                                  'Thicker paper makes a thicker book with the same number of pages.')
         f.addRow('Paper thickness (one sheet)', self.paper_mm)
+        self.block_mm = QDoubleSpinBox()
+        self.block_mm.setRange(0.0, 80.0)
+        self.block_mm.setSingleStep(1.0)
+        self.block_mm.setDecimals(1)
+        self.block_mm.setSuffix(' mm')
+        self.block_mm.setSpecialValueText('Only the pages that turn')
+        self.block_mm.setValue(float(book.get('block_mm') or 0.0))
+        self.block_mm.setToolTip('How thick all the paper of the closed book is, without the cover (a big Bible: 38 mm).\n'
+                                 'The pages that turn lie on a still pile of paper that fills the rest.')
+        f.addRow('All the paper together', self.block_mm)
+        self.soft = QCheckBox('Soft paper cover, cut as big as the pages')
+        self.soft.setChecked(bool(book.get('soft_cover')))
+        f.addRow('', self.soft)
         note = QLabel('The number of pages ("Pages in the book" in the main window) also changes how thick '
                       'the book is: pages x paper thickness. A very thick book is limited so that the turning '
                       'pages never touch.')
@@ -344,6 +357,8 @@ class JournalDialog(QDialog):
         lay.addWidget(g)
         self.board_mm.valueChanged.connect(self._size_changed)
         self.paper_mm.valueChanged.connect(self._size_changed)
+        self.block_mm.valueChanged.connect(self._size_changed)
+        self.soft.toggled.connect(self._soft_changed)
         self._start = [s.value() for s in (self.page_w, self.page_h, self.cover_w, self.cover_h)]
 
         g = QGroupBox('Images (cropped to the book for you; your own files are not changed)')
@@ -469,7 +484,7 @@ class JournalDialog(QDialog):
         if self.follow.isChecked():
             w, h = pw * COVER_W, pw * (aspect + COVER_EXTRA)
         else:
-            lo = G.min_cover(aspect)
+            lo = G.min_cover(aspect, self.soft.isChecked())
             w, h = max(self.cover_w.value(), pw * lo[0]), max(self.cover_h.value(), pw * lo[1])
         for spin, v in ((self.cover_w, w), (self.cover_h, h)):
             spin.blockSignals(True)
@@ -477,16 +492,28 @@ class JournalDialog(QDialog):
             spin.setEnabled(not self.follow.isChecked())
             spin.blockSignals(False)
 
+    def _soft_changed(self, on):
+        """A paper cover starts exactly as big as the pages; a hard one a little bigger."""
+        self.follow.blockSignals(True)
+        self.follow.setChecked(not on)
+        self.follow.blockSignals(False)
+        for spin, v in ((self.cover_w, self.page_w.value()), (self.cover_h, self.page_h.value())):
+            spin.blockSignals(True)
+            spin.setValue(v)
+            spin.blockSignals(False)
+        self._size_changed()
+
     def _cover_follows(self, page, cover):
         w, h = page[0] * COVER_W, page[1] + page[0] * COVER_EXTRA
         return abs(cover[0] - w) < 0.02 and abs(cover[1] - h) < 0.02
 
     def _match_type(self):
         now = (self.page_w.value(), self.page_h.value(), self.cover_w.value(), self.cover_h.value(),
-               self.board_mm.value(), self.paper_mm.value())
+               self.board_mm.value(), self.paper_mm.value(), self.block_mm.value(), float(self.soft.isChecked()))
         i = next((i for i, t in enumerate(self.types) if t['kind'] == self.kind.currentData() and all(
-            abs(a - b) < 0.02 for a, b in zip(now, (*t['page_size_cm'], *t['cover_size_cm'], t['board_mm'],
-                                                    t['paper_mm'])))), len(self.types))
+            abs(a - b) < 0.02 for a, b in zip(now, (*t['page_size_cm'], *t['cover_size_cm'], t['board_mm'], t['paper_mm'],
+                                                    t.get('block_mm', 0.0), float(t.get('soft_cover', False)))))),
+                 len(self.types))
         self.type.setCurrentIndex(i)
 
     def _type_chosen(self, i):
@@ -496,14 +523,16 @@ class JournalDialog(QDialog):
         t = self.types[i]
         values = [(self.page_w, t['page_size_cm'][0]), (self.page_h, t['page_size_cm'][1]),
                   (self.cover_w, t['cover_size_cm'][0]), (self.cover_h, t['cover_size_cm'][1]),
-                  (self.board_mm, t['board_mm']), (self.paper_mm, t['paper_mm'])]
-        widgets = [w for w, _ in values] + [self.follow, self.kind]
+                  (self.board_mm, t['board_mm']), (self.paper_mm, t['paper_mm']),
+                  (self.block_mm, t.get('block_mm', 0.0))]
+        widgets = [w for w, _ in values] + [self.follow, self.kind, self.soft]
         for w in widgets:
             w.blockSignals(True)
         for w, v in values:
             w.setValue(v)
         self.follow.setChecked(self._cover_follows(t['page_size_cm'], t['cover_size_cm']))
         self.kind.setCurrentIndex(self.kind.findData(t['kind']))
+        self.soft.setChecked(bool(t.get('soft_cover')))
         for w in widgets:
             w.blockSignals(False)
         self._size_changed()
@@ -701,6 +730,8 @@ class JournalDialog(QDialog):
         b = dict(self.book)
         b['board_mm'] = None if abs(self.board_mm.value() - 4.2) < 1e-6 else round(self.board_mm.value(), 2)
         b['paper_mm'] = None if abs(self.paper_mm.value() - 0.45) < 1e-6 else round(self.paper_mm.value(), 3)
+        b['block_mm'] = round(self.block_mm.value(), 1) or None
+        b['soft_cover'] = self.soft.isChecked() or None
         return b
 
     def result_book(self):

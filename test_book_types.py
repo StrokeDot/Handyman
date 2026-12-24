@@ -56,15 +56,16 @@ def white_box(path):
 
 def test_every_type_can_be_drawn_and_is_named_again_when_reopened(dialog):
     for name, t in TYPES.items():
-        lo = G.min_cover(t['page_size_cm'][1] / t['page_size_cm'][0])
+        lo = G.min_cover(t['page_size_cm'][1] / t['page_size_cm'][0], t.get('soft_cover'))
         assert all(c >= m * t['page_size_cm'][0] - 1e-6 for c, m in zip(t['cover_size_cm'], lo)), name
-        assert 1.0 <= t['board_mm'] <= 10 and 0.15 <= t['paper_mm'] <= 1.0
+        assert (0.2 if t.get('soft_cover') else 1.0) <= t['board_mm'] <= 10 and 0.15 <= t['paper_mm'] <= 1.0
         d = dialog()
         pick(d, name)
         b = saved(d)
         assert b['kind'] == t['kind'] and int(b['page_count']) == 10
         if name != 'leather-journal':
             assert b['page_size_cm'] == t['page_size_cm'] and b['cover_size_cm'] == t['cover_size_cm']
+        assert (b.get('block_mm'), b.get('soft_cover')) == (t.get('block_mm'), t.get('soft_cover'))
         for w, h in ((b['image_sizes'][f], jd.required_size(b, f)) for f in jd.COVER_FIELDS):
             assert tuple(w) == h
         for f in jd.COVER_FIELDS:
@@ -96,6 +97,114 @@ def test_pages_of_every_type_stay_apart_while_the_book_closes():
     print(least)
     # no type comes closer than the journal the owner already uses
     assert min(least.values()) >= least['leather-journal'] - 0.02, least
+
+
+def set_book(t):
+    G.configure(10, t['page_size_cm'][1] / t['page_size_cm'][0], **G.book_dims(t))
+
+
+@pytest.fixture
+def plain_after():
+    yield
+    G.configure(10, 1.4318, pitch=0.0030, sheet_t=0.0024, board_t=0.028)
+    G.set_split(0.0)
+    G.set_opening(G.THETA_OPEN)
+    G.set_turned([0.0] * 10)
+
+
+def test_the_four_templates_come_first_with_their_real_sizes(plain_after):
+    want = {'bible-small': ([9.84, 15.24], 28.0), 'bible': ([16.19, 23.5], 43.0),
+            'paperback': ([15.24, 22.86], 19.6), 'diary': ([17.0, 19.8], 15.1)}
+    assert list(TYPES)[:4] == list(want) and list(TYPES)[4] == 'leather-journal'
+    for name, (page, thick) in want.items():
+        t = TYPES[name]
+        assert t['page_size_cm'] == page
+        for sheets in (4, 10, 20):                      # the pages you turn never make a thick book thicker
+            if sheets == 10 or t.get('block_mm'):
+                G.configure(sheets, page[1] / page[0], **G.book_dims(t))
+                closed = (G.cover_pivot(0.0)[1] + G.TB) * page[0] * 10
+                assert abs(closed - thick) < 0.05, (name, sheets, closed)
+    set_book(TYPES['paperback'])
+    assert abs(G.XB + G.WC - G.W) < 1e-9 and abs(G.HC - G.H) < 1e-9          # flush with the pages
+
+
+def _apart(a, b):
+    """Least distance of two pages (as lines), and whether they cross."""
+    p, q = b[:-1], b[1:]
+    d = q - p
+    t = np.clip(((a[:, None] - p) * d).sum(-1) / (d * d).sum(-1), 0, 1)
+    near = np.linalg.norm(a[:, None] - (p + t[..., None] * d), axis=-1).min()
+    side = lambda u, v, w: (v[..., 0] - u[..., 0]) * (w[..., 1] - u[..., 1]) - (v[..., 1] - u[..., 1]) * (w[..., 0] - u[..., 0])  # noqa: E731
+    a0, a1 = a[:-1, None], a[1:, None]
+    p, q = p[None], q[None]
+    return near, bool(((side(a0, a1, p) * side(a0, a1, q) < 0) & (side(p, q, a0) * side(p, q, a1) < 0)).any())
+
+
+def _pile(prog):
+    """Every page from the front cover to the back: left block's top, sheets, right block's top."""
+    G.set_turned(prog)
+    cw = G.curve_weights(prog)
+    out = [G.block_lines('L')[0]] if G.block_height('L') > 0.002 else []
+    out += [G.sheet_state(k, prog[k], cw[k])[12][:, [0, 2]] for k in range(G.N_SHEETS)]
+    return out + ([G.block_lines('R')[0]] if G.block_height('R') > 0.002 else [])
+
+
+@pytest.mark.parametrize('name', ['bible-small', 'bible', 'paperback'])
+def test_a_thick_books_pages_never_cut_into_each_other(name, plain_after):
+    for shape in ('flat', 'very curved'):
+        set_book(TYPES[name])
+        G.configure(page_shape=shape, block=G.T + G.BK, soft=G.SOFT)
+        for split in (0.0, 0.3, 0.5, 0.8, 1.0):
+            G.set_split(split)
+            for th in np.linspace(G.THETA_OPEN, 0.0, 7):                   # closing at any page
+                G.set_opening(th)
+                for turned in (0, 1, 5, 9, 10):
+                    pile = _pile([1.0] * turned + [0.0] * (10 - turned))
+                    for k, (a, b) in enumerate(zip(pile, pile[1:])):
+                        gap, crossed = _apart(a, b)
+                        assert not crossed and gap > 0.45 * G.SHEET_T, (shape, split, th, turned, k, gap / G.SHEET_T)
+                pv = G.cover_pivot(th)
+                out = pv + G.rot(th, (0.0, G.TB))
+                assert min(out[1], (out + G.rot(th, (G.WC, 0.0)))[1]) > -1e-6, (split, th)     # not through the table
+            G.set_opening(G.THETA_OPEN)
+            for turned in (0, 4, 9):                                       # turning a page
+                for u in np.linspace(0.05, 0.95, 10):
+                    pile = _pile([1.0] * turned + [float(u)] + [0.0] * (9 - turned))
+                    assert not any(_apart(a, b)[1] for a, b in zip(pile, pile[1:])), (shape, split, turned, u)
+
+
+def test_a_thick_book_moves_smoothly_and_is_one_pile_when_closed(plain_after):
+    set_book(TYPES['bible'])
+    for split in (0.0, 0.5, 1.0):
+        G.set_split(split)
+        prog = [1.0] * round(split * 10) + [0.0] * (10 - round(split * 10))
+        last = None
+        for th in np.linspace(0.0, G.THETA_OPEN, 181):
+            G.set_opening(th)
+            now = np.array(_pile(prog))
+            if last is not None:
+                assert np.linalg.norm(now - last, axis=2).max() < 0.075, (split, th)    # a degree at a time: no jump
+            last = now
+        G.set_opening(0.0)
+        for page in _pile(prog):
+            assert np.ptp(page[:, 1]) < 1e-6 and abs(page[0, 0]) < 1e-6                  # flat, one square pile
+
+
+def test_a_thick_book_parts_where_it_is_opened():
+    import scene
+    clip = lambda kind, start, n, **p: dict(kind=kind, start=start, duration=n, **p)  # noqa: E731
+    sc = scene.Scene(0, 1.45, 0.5, 30, open_seconds=1.0, page_count=10, start_hold=0.5)
+    assert {sc.evaluate(f)['block_split'] for f in range(sc.frames)} == {0.5}
+    sc = scene.Scene(2, 1.45, 0.0, 30, open_seconds=1.0, page_count=10)
+    assert {sc.evaluate(f)['block_split'] for f in range(sc.frames)} == {0.0}
+    # closed after three pages and opened again there: parted there, changed only while closed
+    clips = [clip('open', 0, 20)] + [clip('turn', 20 + 20 * k, 20) for k in range(3)] + \
+            [clip('close', 80, 20), clip('open', 110, 20)]
+    sc = scene.Scene(0, 1.45, 0.0, 30, page_count=10, clip_list=clips)
+    got = [sc.evaluate(f)['block_split'] for f in range(sc.frames)]
+    assert got[0] == 0.0 and abs(got[-1] - 0.3) < 1e-9
+    for f in range(1, sc.frames):
+        assert got[f] == got[f - 1] or sc.opening(f) <= 1e-6
 
 
 def test_opening_and_saving_changes_nothing(dialog):

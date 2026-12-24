@@ -1,6 +1,54 @@
 {
-  "about": "Ready-made book types. page = one page; cover = one cover board as MotionCraft draws it (its spine edge lies 3 % of a page width outside the pages, and it must be at least 1.035 x the page width and 2 % of a page width taller than the page). paper_mm is one of the 10 drawn sheets: it stands for many real pages, so it is always a choice for the look, never a measured paper.",
+  "about": "Ready-made book types. page = one page; cover = one cover board as MotionCraft draws it (its spine edge lies 3 % of a page width outside the pages, and it must be at least 1.035 x the page width and 2 % of a page width taller than the page). paper_mm is one of the 10 drawn sheets: it stands for many real pages, so it is always a choice for the look, never a measured paper. block_mm = all the paper of a thick book: what the drawn sheets do not fill is a still block under them. soft_cover = a paper cover, cut as big as the pages. The first four are the owner's chosen templates (2026-12-23).",
   "types": [
+    {
+      "id": "bible-small",
+      "name": "Small Bible / religious book",
+      "kind": "book",
+      "page_size_cm": [9.84, 15.24],
+      "cover_size_cm": [10.3, 15.84],
+      "board_mm": 1.5,
+      "paper_mm": 0.5,
+      "block_mm": 25.0,
+      "source": "Compact Bible, 3.875 x 6 in, 1 to 1.375 in thick, 1056-1184 pages: https://www.crossway.org/bibles/esv-compact-bible-588-tru/",
+      "guess": ["cover_size_cm", "board_mm", "paper_mm", "block_mm"]
+    },
+    {
+      "id": "bible",
+      "name": "Big Bible / religious book",
+      "kind": "book",
+      "page_size_cm": [16.19, 23.5],
+      "cover_size_cm": [16.98, 24.1],
+      "board_mm": 2.5,
+      "paper_mm": 0.8,
+      "block_mm": 38.0,
+      "source": "ESV Large Print Bible, 6.375 x 9.25 in, 1.625 to 1.75 in thick, 1312-1408 pages: https://www.crossway.org/bibles/esv-large-print-bible-hcj/",
+      "guess": ["cover_size_cm", "board_mm", "paper_mm", "block_mm"]
+    },
+    {
+      "id": "paperback",
+      "name": "Normal paper book (like Rich Dad Poor Dad)",
+      "kind": "book",
+      "page_size_cm": [15.24, 22.86],
+      "cover_size_cm": [15.24, 22.86],
+      "board_mm": 0.3,
+      "paper_mm": 0.7,
+      "block_mm": 19.0,
+      "soft_cover": true,
+      "source": "6 x 9 in trade paperback: https://reedsy.com/studio/resources/standard-book-sizes ; the book itself, 152 x 227 mm: https://www.thenile.co.nz/books/robert-t-kiyosaki/rich-dad-poor-dad/9781612681122 ; 300 pages of cream paper = 19 mm: https://www.publishing.co.uk/guides/spine-width-calculator/",
+      "guess": ["board_mm", "paper_mm", "block_mm"]
+    },
+    {
+      "id": "diary",
+      "name": "Diary with strap",
+      "kind": "journal",
+      "page_size_cm": [17.0, 19.8],
+      "cover_size_cm": [18.2, 21.8],
+      "board_mm": 3.8,
+      "paper_mm": 0.75,
+      "source": "The owner's own diary in Blender, the shape the hands are approved on (page counted as 17 cm wide).",
+      "guess": []
+    },
     {
       "id": "leather-journal",
       "name": "Leather journal with strap (Arthur Morgan style)",
@@ -11,17 +59,6 @@
       "paper_mm": 0.45,
       "source": "MotionCraft's own Leather Journal. The game gives no real size.",
       "guess": ["page_size_cm", "cover_size_cm", "board_mm", "paper_mm"]
-    },
-    {
-      "id": "paperback",
-      "name": "Paperback (like Rich Dad Poor Dad)",
-      "kind": "book",
-      "page_size_cm": [15.24, 22.86],
-      "cover_size_cm": [15.78, 23.17],
-      "board_mm": 1.0,
-      "paper_mm": 0.6,
-      "source": "6 x 9 in trade paperback: https://reedsy.com/studio/resources/standard-book-sizes ; the book itself, 152 x 227 mm: https://www.thenile.co.nz/books/robert-t-kiyosaki/rich-dad-poor-dad/9781612681122",
-      "guess": ["board_mm", "paper_mm"]
     },
     {
       "id": "pocket-paperback",
@@ -44,17 +81,6 @@
       "paper_mm": 0.8,
       "source": "6 x 9 in: https://www.masterclass.com/articles/a-guide-to-standard-book-sizes ; boards 2 mm: https://info.bookmobile.com/knowledge/what-thickness-are-your-hardcover-boards ; 3 mm overhang: https://info.bookmobile.com/knowledge/how-do-you-calculate-the-hardcover-size",
       "guess": ["paper_mm"]
-    },
-    {
-      "id": "bible",
-      "name": "Bible",
-      "kind": "book",
-      "page_size_cm": [16.19, 23.5],
-      "cover_size_cm": [16.98, 24.1],
-      "board_mm": 2.0,
-      "paper_mm": 0.9,
-      "source": "ESV Large Print Bible, 6.375 x 9.25 in: https://www.crossway.org/bibles/esv-large-print-bible-hcj/",
-      "guess": ["cover_size_cm", "board_mm", "paper_mm"]
     },
     {
       "id": "large",

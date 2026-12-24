@@ -55,6 +55,7 @@ class Scene:
         # Physical model: every configured sheet exists. start_index sheets are already flipped
         # left (state 1.0), the next `turns` sheets animate, the rest stay right (state 0.0).
         self.start_index = 0
+        self._splits = None                  # see block_split
         self.page_count = int(page_count) if page_count else 0
         if clip_list is not None:
             clips = [clip_from_dict(d) for d in clip_list]
@@ -123,6 +124,28 @@ class Scene:
                     opening_style=self.opening_style,
                     book_motion=cinematic_book_pose(progress, self.layout.page_w) if cinematic else None)
 
+    def block_split(self, frame):
+        """Where a thick book's still pages are parted (0 = all on the right, 1 = all on the left):
+        as far through the book as its pages are when the cover opens. It stays so until the book has
+        been closed; the closed pile looks the same wherever it is parted, so nothing jumps."""
+        if not self.page_count:
+            return 0.0
+        if self._splits is None:
+            def share(f):
+                done = sum(1.0 if k < self.start_index else self.progress(f, k - self.start_index)
+                           for k in range(self.start_index + self.turns))
+                return done / self.page_count
+            closed = [self.opening(f) <= 1e-6 for f in range(self.frames)]
+            starts = [f for f in range(1, self.frames) if closed[f - 1] and not closed[f]]
+            # (first frame it holds for, share): from the first frame the book is closed again
+            self._splits = [] if closed and closed[0] and starts else [(0, share(0))]
+            for f in starts:
+                a = f - 1
+                while a > 0 and closed[a - 1]:
+                    a -= 1
+                self._splits.append((a, share(f)))
+        return next((s for a, s in reversed(self._splits) if frame >= a), self._splits[0][1])
+
     def evaluate(self, frame):
         """Everything's pose at `frame`. Both renderers draw from this one answer."""
         # One state entry per PHYSICAL sheet, so state and geometry arrays always match.
@@ -146,6 +169,7 @@ class Scene:
                          opening_style='standard', book_motion=self.cover_pose(1.0)['book_motion'])
         return dict(
             frame=int(frame),
+            block_split=self.block_split(frame),
             **cover,
             smoothness=self.smoothness,
             sheet_progress=sheet_progress,

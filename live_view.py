@@ -934,9 +934,10 @@ class LiveView(QOpenGLWidget):
                 closed = float(pose.get('cover_angle', math.pi)) < math.pi / 2
                 turned = sum(float(t) for t in pose.get('sheet_progress', []))
                 if closed:                                   # on the closed cover
-                    shadow_z = 2 * G.TB + G.T + 0.003
+                    shadow_z = 2 * G.TB + G.T + G.BK + 0.003
                 else:                                        # on the left and the right page
-                    shadow_z = (G.TB + turned * G.PITCH + 0.003, G.TB + (G.N_SHEETS - turned) * G.PITCH + 0.003)
+                    shadow_z = (G.TB + G.block_height('L') + turned * G.PITCH + 0.003,
+                                    G.TB + G.block_height('R') + (G.N_SHEETS - turned) * G.PITCH + 0.003)
                 held_up = self.values.get('hand_left', True) and self.values.get('hand_left_style') == 'under'
                 clip = (-(G.WC + G.SPINE_GAP + 0.05), G.WC + 0.02, -G.HC / 2, G.HC / 2) if held_up else None
                 # the shadow falls away from the book's own key light (as in the render), the

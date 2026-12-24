@@ -42,6 +42,8 @@ DEFAULTS = {
     'cover_size_cm': None,      # journal: [width, height] of the cover board; None = follows the page
     'board_mm': None,           # journal: cover board thickness in mm (None = 4.2)
     'paper_mm': None,           # journal: one sheet of paper in mm (None = 0.45)
+    'block_mm': None,           # journal: all the paper of a thick book in mm (None = just the pages that turn)
+    'soft_cover': None,         # journal: True = a paper cover, cut flush with the pages
     'edge_mode': 'match',       # journal: cover edges 'match' the cover picture, or use the 'leather' image
     'stitching': True,
     'thread_color': '#b08a5a',
@@ -317,6 +319,7 @@ def for_scene(book):
         page_size_cm=book.get('page_size_cm'),
         cover_size_cm=book.get('cover_size_cm'),
         board_mm=book.get('board_mm'), paper_mm=book.get('paper_mm'),
+        block_mm=book.get('block_mm'), soft_cover=book.get('soft_cover'),
         edge_image=_edge_image(book), edge_rgb=_edge_rgb(book),       # real size: the camera frames the Leather Journal's size
         page_count=book.get('page_count'),
         strap=has_strap(book), strap_image=_strap_image(book),

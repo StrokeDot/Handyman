@@ -27,6 +27,9 @@ HC = 1.60                  # board height
 ZJ = TB + T                # front-board hinge height (inner face of the closed front board)
 GUTTER_DIP = 0.006         # how far the top page dips into the gutter
 SPINE_BULGE = 0.03
+BK = 0.0                   # the still block: the paper of a thick book that never turns (0 = only the sheets)
+SPLIT = 0.0                # share of the still block that lies on the left, under the turned pages
+SOFT = False               # a paper cover: no boards sticking out round the pages
 RC = 0.035                 # fore-edge corner radius of every sheet (measured from the parchment art)
 
 NX, NY = 64, 24            # grid of a turning sheet (NY = rows between the corner bands)
@@ -103,16 +106,18 @@ def _open_angle():
     return math.pi, 0.0
 
 
-SPINE_GAP = T + 0.006      # open book: space between the covers' spine edges = width of the spine
+SPINE_GAP = T + 0.006      # (+ BK) open book: space between the covers' spine edges = width of the spine
 THETA_OPEN, BETA = _open_angle()
 J = np.array([XB, ZJ])                      # hinge of the closed cover: top of the text block
 J_OPEN = np.array([XB - SPINE_GAP, TB])     # hinge of the open cover: flat on the table
 
 
-def cover_pivot(theta):
+def cover_pivot(theta, n=None):
     """Where the cover's hinge is at cover angle theta. It stays at the top of the text block
     while the cover rises, then drops to table level as the cover goes over, so the open cover
     lies flat beside the back cover instead of tilting down from the top of the pages."""
+    if BK > 0.0:
+        return _thick(theta, TURNED if n is None else n)['pivot']
     f = min(1.0, max(0.0, (float(theta) / THETA_OPEN - 0.45) / 0.55))
     f = f * f * (3.0 - 2.0 * f)
     return J + (J_OPEN - J) * f
@@ -189,10 +194,220 @@ def open_seam(k, n=None):
     return _along(down, frac)
 
 
+# ---- thick books: a still block of pages under the sheets ----------------------------------
+# A Bible is 25 to 40 mm of paper; the ten turning sheets are at most 1 cm of it. The rest is a
+# block that never turns, split where the book is opened: closed, the pile is back board, right
+# block, sheets, left block, front board. Opening, the left half swings about the crest (the seam
+# between the last page on the left and the first on the right), then both backs lean apart.
+def set_split(share):
+    """Where the still block is parted (0 = all of it on the right .. 1 = all on the left)."""
+    global SPLIT
+    SPLIT = min(1.0, max(0.0, float(share)))
+    return SPLIT
+
+
+def _smooth(x):
+    x = min(1.0, max(0.0, float(x)))
+    return x * x * (3.0 - 2.0 * x)
+
+
+_THICK = {}
+
+
+def _thick(theta, n):
+    """The two halves of a thick book with the cover at theta and n pages turned: the crest, the
+    cover's hinge and, for each half ('R', 'L'), its frame (origin at the board's hinge on the
+    inner face, direction along the board, normal into the book), its height, the way its seams
+    go down from the crest and the length of its gutter curve."""
+    key = (round(float(theta), 7), round(float(n), 6), SPLIT, BK, N_SHEETS, PITCH, TB, XB)
+    hit = _THICK.get(key)
+    if hit is not None:
+        return hit
+    if len(_THICK) > 2000:
+        _THICK.clear()
+    f = _spine_roll(theta)
+    dl, dr = BK * SPLIT + n * PITCH, BK * (1.0 - SPLIT) + (N_SHEETS - n) * PITCH
+    share = dl / (dl + dr)
+    # open: the crest stands over the gap between the boards, nearer the thicker half, a little
+    # lower than the higher pile (the gutter)
+    c0 = np.array([0.0, TB + dr])
+    c1 = np.array([2.0 * share * (XB - SPINE_GAP / 2),
+                   TB + max(dl, dr) - (GUTTER_DIP + 0.30 * min(dl, dr) + 0.15 * abs(dl - dr))])
+    crest = c0 + (c1 - c0) * f
+    v0, v1 = np.array([-XB, -dl]), J_OPEN - c1
+    pivot = crest - rot(theta, v0 + (v1 - v0) * f)
+    over = pivot[1] - TB                                  # the cover comes down onto the table, never into it
+    pivot[1] = TB + 0.5 * (over + math.sqrt(over * over + (0.12 * f * (1.0 - f)) ** 2))
+    apart = np.array([0.55 * SHEET_T * f, 0.0])           # the two pages you see touch, side by side
+    out = dict(pivot=pivot)
+    for side, d, base in (('R', dr, 0.0), ('L', dl, 2.0 * (XB - SPINE_GAP / 2))):
+        climb = d - (c1[1] - TB)                          # + the pages rise out of the gutter, - they drape down
+        lean = 0.0
+        if climb > 0.0:
+            lean = math.atan2(abs(c1[0] - base), c1[1] - TB) * _smooth(climb / (0.15 * d + 1e-9))
+        start = min(0.9, 3.0 * max(0.0, climb) / LR)      # how steeply the pages leave their seams
+        wide = min(1.35, 1.0 / max(0.2, math.cos(lean - start)))
+        wide = min(wide, (c1[1] - TB) / (max(d, 1e-9) * math.cos(lean)))       # its lowest seam: not under the table
+        wide = 1.0 + (wide - 1.0) * f
+        if side == 'R':
+            frame = (np.array([XB, TB]), np.array([1.0, 0.0]), np.array([0.0, 1.0]))
+            down = np.array([math.sin(lean * f), -math.cos(lean * f)])
+        else:
+            frame = (pivot, rot(theta, (1.0, 0.0)), rot(theta, (0.0, -1.0)))
+            down = rot(theta - lean * f, (0.0, 1.0))
+        out[side] = dict(origin=frame[0], along=frame[1], up=frame[2], height=d, down=down * wide,
+                         top=crest + apart if side == 'R' else crest - apart,
+                         drape=min(0.85, max(0.30, 3.4 * max(0.0, -climb))))
+    _THICK[key] = out
+    return out
+
+
+def _thick_leaf(side, depth, s=S, arch=0.0, half=None):
+    """(seam, tangent angles) of the page lying `depth` under the top of its half."""
+    h = half or _thick(THETA_OPEN if COVER_THETA is None else COVER_THETA, _LAYOUT)
+    a = h[side]
+    seam = a['top'] + a['down'] * depth
+    rise = a['height'] - depth - float((seam - a['origin']) @ a['up'])
+    if rise >= 0.0:
+        bend = profile(s, LR)
+    else:                                                 # leaves its seam level, slides down, lands level
+        bend = np.where(s < a['drape'], np.sin(math.pi * np.minimum(s / a['drape'], 1.0)) ** 2, 0.0)
+    ds = np.diff(s)
+
+    def off(d):
+        z = np.sin(d * bend + arch)
+        return float(np.sum((z[1:] + z[:-1]) * 0.5 * ds)) - rise
+    lo, hi = (-0.6, 1.5) if rise >= 0.0 else (-1.5, 0.6)
+    flo, fhi = off(lo), off(hi)
+    d = 0.0
+    for _ in range(40):                                   # regula falsi (Illinois): a few steps are enough
+        if flo * fhi > 0.0:
+            d = lo if abs(flo) < abs(fhi) else hi
+            break
+        d = (lo * fhi - hi * flo) / (fhi - flo)
+        fd = off(d)
+        if abs(fd) < 1e-9:
+            break
+        if fd * fhi < 0.0:
+            lo, flo = hi, fhi
+        else:
+            flo *= 0.5
+        hi, fhi = d, fd
+    ang = d * bend + arch
+    if side == 'R':
+        return seam, ang
+    return seam, (math.atan2(a['along'][1], a['along'][0]) % (2 * math.pi)) - ang
+
+
+BLOCK_ROWS = 9            # pages worked out through the depth of a still block (its edges follow them)
+_BLOCKS = {}
+
+
+def block_height(side):
+    return BK * (SPLIT if side == 'L' else 1.0 - SPLIT)
+
+
+def _block_at(side, n):
+    h = _thick(THETA_OPEN if COVER_THETA is None else COVER_THETA, n)
+    top = (n if side == 'L' else N_SHEETS - n) * PITCH + 0.1 * PITCH
+    out = []
+    for q in np.linspace(0.0, 1.0, BLOCK_ROWS):
+        p, ang = _thick_leaf(side, top + q * (h[side]['height'] - top), half=h)
+        out.append(np.stack(integrate(ang, S, p), axis=1))
+    return np.array(out)
+
+
+def block_lines(side):
+    """(BLOCK_ROWS, NX, 2): pages through a still block, from its top one to the one on the board,
+    for the current opening and number of turned pages (blended like the sheets, sheet_state)."""
+    lo = int(math.floor(TURNED))
+    f = TURNED - lo
+    out = 0.0
+    for n, w in ((lo, 1.0 - f), (min(lo + 1, N_SHEETS), f)):
+        if w <= 1e-9:
+            continue
+        key = (side, n, SPLIT, BK, N_SHEETS, PITCH, TB, XB, None if COVER_THETA is None else round(COVER_THETA, 6))
+        if key not in _BLOCKS:
+            if len(_BLOCKS) > 400:
+                _BLOCKS.clear()
+            _BLOCKS[key] = _block_at(side, n)
+        out = out + _BLOCKS[key] * w
+    return out
+
+
+def block_mesh(side):
+    """(points, m) of a still block: its top page (rows x NX), its lowest page (the same), then its
+    edge as BLOCK_ROWS rings of m points, so the edges can have a look of their own."""
+    lines = block_lines(side)
+    v = rows(NY_REST)
+    keep = [S * smax(vv) / W for vv in v]
+
+    def page(line, only=None):
+        g = np.zeros((len(v), NX, 3))
+        for i, s2 in enumerate(keep):
+            g[i, :, 0], g[i, :, 2] = np.interp(s2, S, line[:, 0]), np.interp(s2, S, line[:, 1])
+            g[i, :, 1] = -H / 2 + v[i] * H
+        return g
+    pages = [page(line) for line in lines]
+    ny = len(v)
+    ring = lambda g: np.concatenate([g[0], g[1:, -1], g[-1, -2::-1], g[-2:0:-1, 0]])  # noqa: E731
+    edge = [ring(g) for g in pages]
+    return np.concatenate([pages[0].reshape(-1, 3), pages[-1].reshape(-1, 3)] + edge), 2 * NX + 2 * ny - 4
+
+
+def block_faces(side):
+    """(top quads, bottom quads, edge quads, texture coordinates per point) of block_mesh, all
+    facing outwards. On the edges the second coordinate runs through the pile (0 top .. 1 bottom)."""
+    v = rows(NY_REST)
+    ny, m, off = len(v), 2 * NX + 2 * len(v) - 4, 2 * len(v) * NX
+    at = lambda i, k: i * NX + k  # noqa: E731
+    top = [(at(i, k), at(i, k + 1), at(i + 1, k + 1), at(i + 1, k)) for i in range(ny - 1) for k in range(NX - 1)]
+    bottom = [tuple(ny * NX + x for x in q[::-1]) for q in top]
+    edge = [(off + r * m + k, off + (r + 1) * m + k, off + (r + 1) * m + (k + 1) % m, off + r * m + (k + 1) % m)
+            for r in range(BLOCK_ROWS - 1) for k in range(m)]
+    if side == 'L':                                       # its pages run the other way: turn every face round
+        top, bottom, edge = ([q[::-1] for q in part] for part in (top, bottom, edge))
+    page = sheet_uvs(NY_REST)
+    if side == 'L':
+        page = np.c_[1.0 - page[:, 0], page[:, 1]]
+    uv = [page, page] + [np.c_[np.linspace(0, 4, m), np.full(m, r / (BLOCK_ROWS - 1))] for r in range(BLOCK_ROWS)]
+    return top, bottom, edge, np.concatenate(uv)
+
+
+HINGE_N = 28
+
+
+def hinge_strip(side):
+    """(HINGE_N, 2): the end paper from the crest down to the board, under the lowest page, so there
+    is no hole beside a thin half."""
+    h = _thick(THETA_OPEN if COVER_THETA is None else COVER_THETA, TURNED)
+    a = h[side]
+    p, ang = _thick_leaf(side, a['height'], half=h)
+    x, z = integrate(ang, S, p)
+    reach = np.linspace(0.0, min(0.95, a['drape'] + 0.02), HINGE_N)
+    line = np.stack([np.interp(reach, S, x), np.interp(reach, S, z)], axis=1)
+    return line + a['up'] * 0.0006
+
+
+def thick_back(n=40):
+    """(n, 2): the backs of the pages from the right half's lowest seam over the crest to the left
+    half's lowest one."""
+    h = _thick(THETA_OPEN if COVER_THETA is None else COVER_THETA, TURNED)
+    ends = [h[side]['top'] + h[side]['down'] * h[side]['height'] for side in 'RL']
+    pts = np.array([ends[0], (h['R']['top'] + h['L']['top']) / 2, ends[1]])
+    if OPEN_B < 0.5 and abs(pts[0] - pts[1]).sum() < 1e-6:
+        pts[0] = pts[0] - (0.0, 1e-6)
+    at = np.concatenate([[0.0], np.cumsum(np.linalg.norm(np.diff(pts, axis=0), axis=1))])
+    t = np.linspace(0.0, at[-1], n)
+    return np.c_[np.interp(t, at, pts[:, 0]), np.interp(t, at, pts[:, 1])]
+
+
 def binding(j):
     """Binding point (seam) of sheet j (0 = bottom, next to the back board). Closed book: a
     column at the back of the text block. As the book opens the spine rolls into the hump
     between the covers, carrying every seam to its spot on the hump."""
+    if BK > 0.0:
+        return _thick_leaf('R', (N_SHEETS - 1 - j - _LAYOUT + 0.5) * PITCH)[0]
     closed = closed_binding(j)
     if OPEN_B <= 0.0:
         return closed
@@ -227,6 +442,8 @@ def binding_left(layer):
     seams swing over the spine's crest like a hinge, then settle into the closed spine: moved in
     straight lines they slid through each other (on the hump the last page turned is sewn highest,
     in the closed book the first one is)."""
+    if BK > 0.0:
+        return _thick_leaf('L', (_LAYOUT - layer - 0.5) * PITCH)[0]
     j = N_SHEETS - 1 - layer
     if OPEN_B <= 0.0 or OPEN_B >= 1.0:
         return binding(j)
@@ -290,11 +507,13 @@ def set_opening(theta):
 
 
 def flat_right(j):
-    return TB + (j + 0.5) * PITCH
+    return TB + BK * (1.0 - SPLIT) + (j + 0.5) * PITCH
 
 
 def right_rest_angle(j, s=S):
     """Tangent angle along a resting right-hand sheet: rises out of the gutter, then flat."""
+    if BK > 0.0:
+        return _thick_leaf('R', (N_SHEETS - 1 - j - _LAYOUT + 0.5) * PITCH, s, pillow(s))[1]
     p = binding(j)
     rise = flat_right(j) - p[1]
     arch = pillow(s)
@@ -315,6 +534,8 @@ def left_line(layer):
 
 
 def left_rest_angle(j, layer, s=S):
+    if BK > 0.0:
+        return _thick_leaf('L', (_LAYOUT - layer - 0.5) * PITCH, s, pillow(s))[1]
     p = binding_left(layer)
     q, d, nrm = left_line(layer)
     final = math.atan2(d[1], d[0]) % (2 * math.pi)
@@ -464,6 +685,8 @@ def spine_curve(theta, n=40):
     closed_a, closed_b = a + np.array([-k, 0.0]), b + np.array([-k, 0.0])
     # open: the leather arches up between the two covers, under the seams (the bent hinge)
     ch = 4.0 / 3.0 * (spine_hump_height() + TB - 0.0015)
+    if BK > 0.0:                       # a wide spine lies on the table; the pages arch up from it
+        ch = 4.0 / 3.0 * (TB + 0.006)
     open_a, open_b = a + np.array([0.0, ch]), b + np.array([0.0, ch])
     f = _spine_roll(theta)
     return bezier(a, closed_a + (open_a - closed_a) * f, closed_b + (open_b - closed_b) * f, b, n)
@@ -489,7 +712,7 @@ def cover_of(book):
         return None
 
 
-MAX_BLOCK = 0.15                   # thickest page block, in page widths (checked: no page touches another)
+MAX_BLOCK = 0.15                   # thickest pile of turning sheets, in page widths (checked: no page touches another)
 BOARD_MM, PAPER_MM = 4.2, 0.45     # the Leather Journal: cover board and one sheet of paper (15 cm page)
 
 
@@ -504,28 +727,43 @@ def book_dims(book):
     board = float(book.get('board_mm') or BOARD_MM)
     paper = min(1.0, float(book.get('paper_mm') or PAPER_MM))       # thicker paper: pages touched in the turns
     pitch = paper / (10.0 * page_cm)
-    return dict(cover=cover_of(book), board_t=board / (10.0 * page_cm), pitch=pitch, sheet_t=0.8 * pitch)
+    # all the paper of a thick book: what the sheets do not fill is the still block (see BK)
+    block = min(80.0, max(0.0, float(book.get('block_mm') or 0.0))) / (10.0 * page_cm)
+    return dict(cover=cover_of(book), board_t=board / (10.0 * page_cm), pitch=pitch,
+                sheet_t=(0.74 if block > 0.0 else 0.8) * pitch,         # (they lean in a deep gutter: a little more room)
+                block=block, soft=bool(book.get('soft_cover')))
 
 
 def spine_width(book, sheets):
     """Width of the closed book's spine (page widths), round its curve: the shape a spine picture needs."""
     d = book_dims(book)
-    top = 2 * d['board_t'] + min(MAX_BLOCK, int(sheets) * d['pitch'])
-    k = 4 / 3 * SPINE_BULGE
+    top = 2 * d['board_t'] + max(d['block'], min(MAX_BLOCK, int(sheets) * d['pitch']))
+    k = 4 / 3 * (SOFT_SPINE if d['soft'] else HARD_SPINE)[1]
     return _arclen(bezier(np.array([0.0, 0.0]), np.array([-k, 0.0]), np.array([-k, top]), np.array([0.0, top])))
 
 
-def min_cover(page_aspect):
-    """The smallest board (width, height) in page widths: it must still cover the pages."""
-    return (W - XB + 0.005, float(page_aspect) * W + 0.02)
+HARD_SPINE, SOFT_SPINE = (-0.03, 0.03), (-0.006, 0.004)     # XB and SPINE_BULGE of the two kinds of cover
+
+
+def min_cover(page_aspect, soft=False):
+    """The smallest board (width, height) in page widths: it must still cover the pages (a soft
+    cover is cut together with them, so it may be exactly as big)."""
+    if soft:
+        return W, float(page_aspect) * W
+    return (W - HARD_SPINE[0] + 0.005, float(page_aspect) * W + 0.02)
 
 
 def configure(page_count=None, page_aspect=None, pitch=None, sheet_t=None, page_shape=None, turn_style=None,
-              cover=None, board_t=None):
+              cover=None, board_t=None, block=None, soft=False):
     """Set the book's sheet count and page shape, and recompute everything derived from them.
-    cover: (board width, board height) in page widths; None = the default cover for the page."""
+    cover: (board width, board height) in page widths; None = the default cover for the page.
+    block: all the paper of a thick book in page widths (None = only the sheets).
+    soft: a paper cover, flush with the pages."""
     global N_SHEETS, H, PITCH, SHEET_T, T, ZJ, THETA_OPEN, BETA, J, J_OPEN, SPINE_GAP, BSTEP, HC, WC, CURVE, E, B
-    global LEAD, SIG, COVER_MARGIN, TB
+    global LEAD, SIG, COVER_MARGIN, TB, BK, SOFT, XB, SPINE_BULGE, RC
+    SOFT = bool(soft)
+    XB, SPINE_BULGE = SOFT_SPINE if SOFT else HARD_SPINE
+    RC = 0.004 if SOFT else 0.035                          # a paper book is cut square
     if page_shape is not None:
         CURVE = PAGE_SHAPES.get(str(page_shape), 0.0) if isinstance(page_shape, str) else float(page_shape)
     if turn_style is not None:
@@ -537,8 +775,10 @@ def configure(page_count=None, page_aspect=None, pitch=None, sheet_t=None, page_
         H = float(page_aspect) * W
         WC, HC = 1.08, H + 0.17
     if cover:
-        lo_w, lo_h = min_cover(H / W)
+        lo_w, lo_h = min_cover(H / W, SOFT)
         WC, HC = max(float(cover[0]), lo_w), max(float(cover[1]), lo_h)
+        if SOFT:
+            WC -= XB                                       # (the strip beside the pages' backs is the spine's)
     # the camera keeps the cover's overhang (whichever side sticks out more) in the picture
     COVER_MARGIN = max(XB + WC - W, (HC - H) / 2) + 0.005
     if board_t:
@@ -553,9 +793,12 @@ def configure(page_count=None, page_aspect=None, pitch=None, sheet_t=None, page_
         SHEET_T *= MAX_BLOCK / (N_SHEETS * PITCH)
         PITCH = MAX_BLOCK / N_SHEETS
     T = N_SHEETS * PITCH
-    ZJ = TB + T
+    BK = max(0.0, float(block or 0.0) - T)
+    if BK < PITCH:                                         # the sheets are the whole book
+        BK = 0.0
+    ZJ = TB + T + BK
     J = np.array([XB, ZJ])
-    SPINE_GAP = T + 0.006
+    SPINE_GAP = T + BK + 0.006
     J_OPEN = np.array([XB - SPINE_GAP, TB])
     THETA_OPEN, BETA = _open_angle()
     BSTEP = (T - GUTTER_DIP - 0.004) / N_SHEETS
@@ -606,7 +849,7 @@ def sheet_state(k, t, curve=1.0):
             continue
         key = (k, round(float(t), 5), round(float(curve), 5), n, round(OPEN_W, 6), round(OPEN_B, 6),
                N_SHEETS, H, PITCH, SHEET_T, CURVE, LEAD, SIG, id(E), id(B), round(float(THETA_OPEN), 6),
-               None if t <= 0.0 or COVER_THETA is None else round(COVER_THETA, 6))
+               BK, SPLIT, XB, RC, TB, None if (t <= 0.0 and not BK) or COVER_THETA is None else round(COVER_THETA, 6))
         if key not in _STATES:
             if len(_STATES) > 3000:
                 _STATES.clear()
@@ -649,7 +892,7 @@ def turn_points():
     """Points of a page mid-turn (the real journal motion), for framing: the camera keeps the
     whole standing page in the picture, not just the flat book."""
     global OPEN_W
-    key = (N_SHEETS, H, PITCH, CURVE, LEAD, SIG)
+    key = (N_SHEETS, H, PITCH, CURVE, LEAD, SIG, BK)
     if key not in _TURN_PTS:
         global OPEN_B
         global _LAYOUT
@@ -658,6 +901,8 @@ def turn_points():
         saved_l, _LAYOUT = _LAYOUT, 0.5
         global COVER_THETA
         saved_c, COVER_THETA = COVER_THETA, None
+        saved_s = SPLIT
+        set_split(0.5)                      # one framing, wherever the book is opened
         pts = []
         for u in np.linspace(0.1, 0.9, 17):
             g = sheet_grid(N_SHEETS - 1, 'turn', 0, float(u), ny=2)
@@ -666,6 +911,7 @@ def turn_points():
         _TURN_PTS[key] = np.concatenate(pts)
         OPEN_W, OPEN_B, _LAYOUT = saved, saved_b, saved_l
         COVER_THETA = saved_c
+        set_split(saved_s)
     return _TURN_PTS[key]
 
 

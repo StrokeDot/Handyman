@@ -67,6 +67,9 @@ class JournalPreview:
         # the boards' fore-edge corners are cut as round as the cover picture's own corners
         import templates
         self.corner = cover_shape.corner_radius(templates._texture_path(book, book.get('front_exterior_image')))
+        if G.SOFT:
+            self.corner = G.RC / G.WC                      # a paper cover is cut together with its pages
+        self._lines = None                                 # the drawn page edges of a thick book
         self.edge_rgb = templates._edge_rgb(book)          # board edges in the cover's colour (or None)
         self.has_strap = templates.has_strap(book)
         self.strap_u, self.strap_hangs = 0.0, False        # set by the live view before drawing
@@ -79,7 +82,7 @@ class JournalPreview:
     # ------------------------------------------------------------------ meshes
     def sheet(self, k, t, curve=1.0):
         key = (k, round(float(t), 4), round(G.OPEN_W, 4), round(G.OPEN_B, 4), round(float(curve), 4),
-               round(G.TURNED, 4), None if t <= 0 or G.COVER_THETA is None else round(G.COVER_THETA, 4))
+               round(G.TURNED, 4), None if (t <= 0 and not G.BK) or G.COVER_THETA is None else round(G.COVER_THETA, 4), G.SPLIT)
         hit = self._cache.get(key)
         if hit is None:
             if len(self._cache) > 600:      # make room first: clearing after storing lost this sheet
@@ -93,6 +96,9 @@ class JournalPreview:
     def draw(self, pose, tex, leather_rgb, paper_rgb):
         """tex: {'front_ext','back_ext','front_in','back_in','spine', ('page', i) or 'paper_odd'/'paper_even'}."""
         theta = G.pose_cover_angle(pose)
+        G.set_split(pose.get('block_split', 0.0))
+        prog = pose['sheet_progress']
+        G.set_turned([float(p) for p in prog][:G.N_SHEETS])   # (a thick book's cover hinge follows it)
         G.set_opening(theta)          # pages flat while closed, curved once the cover lifts off them
         slide = float(pose.get('cover_slide', 0.0))
         gl.glPushMatrix()
@@ -123,10 +129,106 @@ class JournalPreview:
         ts = [float(prog[k]) if k < len(prog) else 0.0 for k in range(G.N_SHEETS)]
         cw = G.curve_weights(ts)          # only the visible spread is curved; pages under it are flat
         G.set_turned(ts)                  # the spine's crest sits between the turned and unturned pages
+        if G.BK > 0.0:
+            self._thick_book(tex, leather_rgb, paper_rgb)
         for k in range(G.N_SHEETS):
             front = tex.get(('page', 2 * k)) or tex.get('paper_odd')
             back = tex.get(('page', 2 * k + 1)) or tex.get('paper_even')
             self._sheet(k, ts[k], front, back, edge, cw[k])
+
+    # ------------------------------------------------------------------ thick books
+    def _thick_book(self, tex, leather_rgb, paper_rgb):
+        """The still pages under the sheets, the end papers' hinges and the hollow behind the pages."""
+        state = (round(G.OPEN_B, 4), round(G.TURNED, 4), round(G.COVER_THETA, 4), G.SPLIT, G.BK, G.N_SHEETS, G.TB, G.H)
+        for side in 'RL':
+            if G.block_height(side) > 0.002:
+                self._block(side, state, tex, paper_rgb)
+            hinge = self._kept(('hinge', side) + state, lambda s=side: self._ribbon(G.hinge_strip(s), G.HC / 2 - 0.01))
+            self._mesh(*hinge, None, tuple(leather_rgb))
+        back = self._kept(('back',) + state, lambda: self._hollow())
+        gl.glDisable(gl.GL_LIGHTING)
+        self._mesh(*back, None, tuple(np.array(paper_rgb) * 0.62) if G.SOFT else (0.05, 0.035, 0.025))
+        gl.glEnable(gl.GL_LIGHTING)
+
+    def _kept(self, key, make):
+        hit = self._cache.get(key)
+        if hit is None:
+            hit = self._cache[key] = make()
+        return hit
+
+    @staticmethod
+    def _ribbon(line, half):
+        """(points, normals, triangles) of a line across the book, drawn from -half to +half."""
+        n = len(line)
+        v = np.array([(x, y, z) for y in (-half, half) for x, z in line], np.float32)
+        tris = np.array([t for k in range(n - 1) for t in (k, k + 1, n + k + 1, k, n + k + 1, n + k)], np.uint32)
+        return v, _normals(v, tris), tris
+
+    @staticmethod
+    def _hollow():
+        """The two ends of the space between the pages' backs and the spine."""
+        c, line = G.spine_curve(G.COVER_THETA, 24), G.thick_back(24)
+        v, tris = [], []
+        for y in (-G.H / 2 + 0.002, G.H / 2 - 0.002):
+            o = len(v)
+            v += [(x, y, z) for x, z in c] + [(x, y, z) for x, z in line]
+            for k in range(23):
+                a, b, d, e = o + k, o + k + 1, o + 24 + k + 1, o + 24 + k
+                tris += [a, b, d, a, d, e]
+        v = np.array(v, np.float32)
+        return v, np.tile(np.array([0, 0, 1], np.float32), (len(v), 1)), np.array(tris, np.uint32)
+
+    def _block(self, side, state, tex, paper_rgb):
+        if side not in self.__dict__.setdefault('_block_faces', {}):
+            top, bottom, edge, uv = G.block_faces(side)
+            tri = lambda quads: np.array([t for a, b, c, d in quads for t in (a, b, c, a, c, d)], np.uint32)  # noqa: E731
+            uv = uv.astype(np.float32)
+            self._block_faces[side] = (tri(top), tri(bottom), tri(edge), uv)
+        top, bottom, edge, uv = self._block_faces[side]
+
+        def make():
+            v = G.block_mesh(side)[0].astype(np.float32)
+            return v, _normals(v, np.concatenate([top, bottom, edge]))
+        v, n = self._kept(('block', side) + state, make)
+        page = tex.get('paper_odd') if side == 'R' else tex.get('paper_even')
+        self._mesh(v, n, np.concatenate([top, bottom]), page, (1, 1, 1) if page else tuple(paper_rgb), uv)
+        lines = uv.copy()
+        lines[:, 1] *= G.block_height(side) / 0.10          # the same fine lines on a thin and a thick pile
+        self._mesh(v, n, edge, self._line_texture(), tuple(np.array(paper_rgb) * 0.95), lines)
+
+    def _line_texture(self):
+        """Fine uneven lines: many thin pages seen from their edge."""
+        if self._lines is None:
+            rng = np.random.default_rng(7)
+            a = np.clip(0.86 + 0.10 * rng.standard_normal((128, 1)) + 0.02 * rng.standard_normal((128, 32)), 0.55, 1.0)
+            pix = np.repeat((a * 255).astype(np.uint8)[:, :, None], 3, axis=2)
+            self._lines = gl.glGenTextures(1)
+            gl.glBindTexture(gl.GL_TEXTURE_2D, self._lines)
+            gl.glPixelStorei(gl.GL_UNPACK_ALIGNMENT, 1)
+            gl.glTexParameteri(gl.GL_TEXTURE_2D, gl.GL_GENERATE_MIPMAP, gl.GL_TRUE)
+            gl.glTexParameteri(gl.GL_TEXTURE_2D, gl.GL_TEXTURE_MIN_FILTER, gl.GL_LINEAR_MIPMAP_LINEAR)
+            gl.glTexParameteri(gl.GL_TEXTURE_2D, gl.GL_TEXTURE_MAG_FILTER, gl.GL_LINEAR)
+            gl.glTexImage2D(gl.GL_TEXTURE_2D, 0, gl.GL_RGB, 32, 128, 0, gl.GL_RGB, gl.GL_UNSIGNED_BYTE, pix.tobytes())
+        return self._lines
+
+    @staticmethod
+    def _mesh(v, n, tris, tex, colour, uv=None):
+        if tex:
+            gl.glEnable(gl.GL_TEXTURE_2D)
+            gl.glBindTexture(gl.GL_TEXTURE_2D, tex)
+            gl.glEnableClientState(gl.GL_TEXTURE_COORD_ARRAY)
+            gl.glTexCoordPointer(2, gl.GL_FLOAT, 0, uv)
+        else:
+            gl.glDisable(gl.GL_TEXTURE_2D)
+        gl.glColor3f(*[float(c) for c in colour])
+        gl.glEnableClientState(gl.GL_VERTEX_ARRAY)
+        gl.glEnableClientState(gl.GL_NORMAL_ARRAY)
+        gl.glVertexPointer(3, gl.GL_FLOAT, 0, v)
+        gl.glNormalPointer(gl.GL_FLOAT, 0, n)
+        gl.glDrawElements(gl.GL_TRIANGLES, len(tris), gl.GL_UNSIGNED_INT, tris)
+        for state in (gl.GL_VERTEX_ARRAY, gl.GL_NORMAL_ARRAY, gl.GL_TEXTURE_COORD_ARRAY):
+            gl.glDisableClientState(state)
+        gl.glDisable(gl.GL_TEXTURE_2D)
 
     def _strip(self, key, make, rows, tex, colour):
         """The strap or its keeper (the same points the render uses)."""
